@@ -34,8 +34,8 @@
 
   - name: Client
     title: "Client"
+    default_value: 'Sekisui House'
     type: field_filter
-    default_value: 'Procore'
     allow_multiple_values: false
     required: false
     model: sekisuihouse_pacing
