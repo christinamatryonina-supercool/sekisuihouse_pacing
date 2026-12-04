@@ -1,39 +1,129 @@
+# =============================================================================
+# Search Dashboard v3 — the copy the requested updates are built on.
+#
+# v2 stays exactly as it was deployed, so the two can be opened side by side
+# and any change here can be seen against what it replaced. Nothing else is
+# duplicated: both read the same views, measures and manifest constants, so
+# a change to the model reaches both dashboards.
+# =============================================================================
+
 ---
+# =============================================================================
+# Search Dashboard v2 — DEPT Paid Search Reporting Suite
+#
+# Port of the v1.5 interactive prototype
+# (paid-search-reporting-suite-v1.5-prototype.html): three pages, the same
+# questions in the same order, the same view controls on the same tiles, and
+# the same click-to-drill behaviour.
+#
+#   Performance Overview   What is recent Paid Search performance, and what
+#                          changed?  Snapshot, trend, portfolio, coverage.
+#   Performance Pacing     Is performance increasing, decreasing or holding
+#                          across meaningful comparison windows?
+#   Campaign Deep Dive     What is driving the campaign result?  Structure and
+#                          queries, coverage, then where and how it converts.
+#
+# Three things carry the port. They are worth knowing before editing a tile.
+#
+# 1. TWO KINDS OF TILE. A tile either trends one period or compares two.
+#
+#    Trending tiles listen "Date Range" into `date_date`. That becomes an
+#    ordinary WHERE clause and they use the `plain_*` measures.
+#
+#    Comparing tiles listen "Date Range" into `scorecard_date_range`, the
+#    TEMPLATED filter, and carry `in_cmp_scope: "Yes"`. A field filter would
+#    delete the prior window's rows before the comparison could be computed;
+#    the templated filter injects the dates only where the metric layer asks
+#    for them, and `in_cmp_scope` prunes the scan back to the two windows.
+#    These tiles use the `cmp_*`-backed measures: kpi_N, flex_metric, win_*.
+#
+#    Mixing the two on one tile is the one way to get wrong numbers here: a
+#    comparing tile with a plain measure sums all of history, and a comparing
+#    tile without `in_cmp_scope` scans the whole table.
+#
+# 2. ONE PARAMETER, MANY TILES. A LookML parameter resolves per tile query, so
+#    several dashboard filters can point at the same parameter and each tile
+#    still picks its own value. That is how the prototype's per-tile "View
+#    controls" strips are reproduced without a measure per tile: "Portfolio
+#    Measure", "Ad Group Measure", "Device Measure" and the rest all write
+#    into `flex_metric_selector`, each from its own tile.
+#
+# 3. PINNED GRAIN. The source table stacks three grains in one table
+#    (Granularity = AdGroup / Keyword / Search Term). Every tile pins
+#    exactly one. Without the pin the same spend is counted three times.
+#      AdGroup     — snapshot, trend, portfolio, coverage, pacing, ad groups,
+#                    device, brand, conversion type
+#      Keyword     — keyword and match type
+#      Search Term — search terms and query intent
+#
+# Differences from the prototype, forced by the data source: the Country
+# filter is replaced by Brand / Non-Brand, and there are no tiles for auction
+# insights, landing pages, audiences, ad creative or quality score — the table
+# has no columns for them. The last Deep Dive layer carries brand split and
+# conversion type in their place.
+# =============================================================================
+
 - dashboard: search_dashboard
   title: "Sekisui House · Search Dashboard"
   layout: newspaper
   preferred_viewer: dashboards-next
   crossfilter_enabled: true
+  # Run on load and on every filter change, so picking a metric set or a
+  # grain redraws the tiles without a trip to the Update button.
+  auto_run: true
   refresh: 12 hours
-  filters_location_top: false
+  filters_location_top: true
 
   tabs:
-  - name: Conversion
-    label: Conversion
-  - name: Traffic
-    label: Traffic
-  - name: Targeting
-    label: Targeting
-  - name: Creative
-    label: Creative
-  - name: Competition
-    label: Competition
-  - name: Pacing
-    label: Pacing
-  - name: Dump
-    label: Dump Tables
-  - name: WoW
-    label: WoW Overview
-  - name: Docs
-    label: Campaign & Budget
+  - name: Performance_Overview
+    label: Performance Overview
+  - name: Performance_Pacing
+    label: Performance Pacing
+  - name: Campaign_Deep_Dive
+    label: Campaign Deep Dive
 
   # ===========================================================================
-  # Filter bar (replaces the Data Studio control row)
+  # Filter bar — the prototype's sticky pill row
   # ===========================================================================
   filters:
+  # Order matters twice over. It is the order the bar draws them in, and it is
+  # the order of the cascade: each filter below narrows its options to what the
+  # filters above it have already selected.
+  #
+  # Only Client, Date Range, Account and Comparison Window are inline; the rest
+  # sit behind "More". And a filter only appears on a tab when some tile on that
+  # tab listens to it, so Date Range shows on Overview and Deep Dive while
+  # Comparison Window takes its place on Pacing, whose tiles ignore Date Range.
+
+  - name: Date Range
+    title: "Date Range"
+    type: field_filter
+    default_value: 28 days ago for 28 days
+    allow_multiple_values: true
+    required: false
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.date_date
+    ui_config:
+      display: inline
+
+  - name: Comparison Window
+    title: "Comparison Window"
+    type: field_filter
+    default_value: r28
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.comparison_window
+    ui_config:
+      type: dropdown_menu
+      display: inline
 
   - name: Account
-    title: Account
+    title: "Account"
     type: field_filter
     default_value: ''
     allow_multiple_values: true
@@ -42,279 +132,27 @@
     explore: sekisuihouse_pacing_looker_dtable
     listens_to_filters: []
     field: sekisuihouse_pacing_looker_dtable.account
-
-  - name: Account ID
-    title: "Account ID"
-    type: field_filter
-    default_value: ''
-    allow_multiple_values: false
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.account_id
     ui_config:
       display: inline
 
-  - name: Date Range
-    title: Date Range
-    type: field_filter
-    default_value: 30 days
-    allow_multiple_values: true
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.date_date
+  # ------------------------------------------------------------ behind "More"
 
-  - name: Segment 1
-    title: Segment 1
+  - name: Compare
+    title: "Compare"
     type: field_filter
-    default_value: ''
-    allow_multiple_values: true
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.segment_1
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Segment 2
-    title: Segment 2
-    type: field_filter
-    default_value: ''
-    allow_multiple_values: true
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.segment_2
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Segment 3
-    title: Segment 3
-    type: field_filter
-    default_value: ''
-    allow_multiple_values: true
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.segment_3
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Segment 1 (WoW)
-    title: Segment 1
-    type: field_filter
-    default_value: ''
-    allow_multiple_values: true
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.segment_1
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Segment 2 (WoW)
-    title: Segment 2
-    type: field_filter
-    default_value: ''
-    allow_multiple_values: true
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.segment_2
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Segment 3 (WoW)
-    title: Segment 3
-    type: field_filter
-    default_value: ''
-    allow_multiple_values: true
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.segment_3
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Campaign
-    title: Campaign
-    type: field_filter
-    default_value: ''
-    allow_multiple_values: true
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.campaign
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Conversion Type
-    title: Conversion Type
-    type: field_filter
-    default_value: ''
-    allow_multiple_values: true
-    required: false
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.conversion_type
-
-  - name: Select Date Granularity
-    title: "Select Date Granularity"
-    type: field_filter
-    default_value: day
+    default_value: prev
     allow_multiple_values: false
     required: true
     model: sekisuihouse_pacing
     explore: sekisuihouse_pacing_looker_dtable
     listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.date_granularity
-
-  - name: Select 1st Metric
-    title: "Bars"
-    type: field_filter
-    default_value: impressions
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.metric_1_selector
+    field: sekisuihouse_pacing_looker_dtable.comparison_mode
     ui_config:
       type: dropdown_menu
-      display: inline
+      display: overflow
 
-  - name: Select 2nd Metric
-    title: "Line"
-    type: field_filter
-    default_value: ctr
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.metric_2_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Select 1st Metric (Breakdown)
-    title: "Metric"
-    type: field_filter
-    default_value: impressions
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.metric_selector_conv_s2
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Breakdown 1
-    title: "Rows Dimension"
-    type: field_filter
-    default_value: brandNonBrand
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.breakdown_1_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Breakdown 2
-    title: "Color Dimension"
-    type: field_filter
-    default_value: campaign
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.breakdown_2_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Dump Dimension
-    title: "Dimension"
-    type: field_filter
-    default_value: campaign
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.dump_dimension_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Dump Metric
-    title: "Metric"
-    type: field_filter
-    default_value: clicks
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.dump_metric_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Breakdown (Over Time)
-    title: "Breakdown"
-    type: field_filter
-    default_value: brandNonBrand
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.breakdown_dimension_overtime_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Select 1st Metric (Top Campaigns)
-    title: "1st Metric"
-    type: field_filter
-    default_value: impressions
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.metric_selector_conv_s3
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Channel
-    title: Channel
+  - name: Campaign Type
+    title: "Campaign Type"
     type: field_filter
     default_value: ''
     allow_multiple_values: true
@@ -323,9 +161,11 @@
     explore: sekisuihouse_pacing_looker_dtable
     listens_to_filters: [Account]
     field: sekisuihouse_pacing_looker_dtable.channel
+    ui_config:
+      display: overflow
 
-  - name: Keyword
-    title: Keyword
+  - name: Brand
+    title: "Brand / Non-Brand"
     type: field_filter
     default_value: ''
     allow_multiple_values: true
@@ -333,161 +173,22 @@
     model: sekisuihouse_pacing
     explore: sekisuihouse_pacing_looker_dtable
     listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.keyword
+    field: sekisuihouse_pacing_looker_dtable.brand_non_brand
+    ui_config:
+      display: overflow
 
-  - name: Select 1st Metric (Traffic Trend)
-    title: "1st Metric"
+  - name: Campaign
+    title: "Campaign"
     type: field_filter
-    default_value: impressions
-    allow_multiple_values: false
-    required: true
+    default_value: ''
+    allow_multiple_values: true
+    required: false
     model: sekisuihouse_pacing
     explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.traffic_trend_metric_selector
+    listens_to_filters: [Account, Campaign Type, Brand]
+    field: sekisuihouse_pacing_looker_dtable.campaign
     ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Select 1st Metric (Traffic Breakdown)
-    title: "1st Metric"
-    type: field_filter
-    default_value: impressions
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.traffic_breakdown_metric_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Traffic Breakdown 1
-    title: "Rows Dimension"
-    type: field_filter
-    default_value: brandNonBrand
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.traffic_breakdown_1_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Traffic Breakdown 2
-    title: "Color Dimension"
-    type: field_filter
-    default_value: campaign
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.traffic_breakdown_2_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Select 1st Metric (Traffic Campaign)
-    title: "1st Metric"
-    type: field_filter
-    default_value: impressions
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.traffic_campaign_metric_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Clicks by campaign (Dimension)
-    title: "Dimension"
-    type: field_filter
-    default_value: campaign
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.traffic_by_campaign_dimension_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Traffic Trend Breakdown 1
-    title: "Rows Dimension"
-    type: field_filter
-    default_value: brandNonBrand
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.traffic_trend_breakdown_1_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Traffic Trend Breakdown 2
-    title: "Series Dimension"
-    type: field_filter
-    default_value: campaign
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.traffic_trend_breakdown_2_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Traffic Trend 2nd Metric
-    title: "2nd Metric"
-    type: field_filter
-    default_value: ctr
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.traffic_trend_metric_2_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Select 1st Metric (Targeting Trend)
-    title: "1st Metric"
-    type: field_filter
-    default_value: impressions
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.targeting_trend_metric_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Select 1st Metric (Targeting Search)
-    title: "1st Metric"
-    type: field_filter
-    default_value: impressions
-    allow_multiple_values: false
-    required: true
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: []
-    field: sekisuihouse_pacing_looker_dtable.targeting_search_metric_selector
-    ui_config:
-      type: dropdown_menu
-      display: inline
+      display: overflow
 
   - name: Ad Group
     title: "Ad Group"
@@ -497,27 +198,27 @@
     required: false
     model: sekisuihouse_pacing
     explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
+    listens_to_filters: [Account, Campaign Type, Brand, Campaign]
     field: sekisuihouse_pacing_looker_dtable.ad_group
     ui_config:
-      type: dropdown_menu
-      display: inline
+      display: overflow
 
-  - name: Keyword (Text)
-    title: "Keyword"
+  - name: Device
+    title: "Device"
     type: field_filter
     default_value: ''
-    allow_multiple_values: false
+    allow_multiple_values: true
     required: false
     model: sekisuihouse_pacing
     explore: sekisuihouse_pacing_looker_dtable
-    listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.keyword
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.device_label
     ui_config:
-      display: inline
+      type: button_group
+      display: overflow
 
-  - name: Budget Line Item
-    title: Budget Line Item
+  - name: Selected Conversion
+    title: "Selected Conversion"
     type: field_filter
     default_value: ''
     allow_multiple_values: true
@@ -525,1476 +226,2314 @@
     model: sekisuihouse_pacing
     explore: sekisuihouse_pacing_looker_dtable
     listens_to_filters: [Account]
-    field: sekisuihouse_pacing_looker_dtable.budget_line_item
+    field: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    ui_config:
+      type: dropdown_menu
+      display: overflow
+
+  - name: Publisher
+    title: "Publisher"
+    type: field_filter
+    default_value: ''
+    allow_multiple_values: true
+    required: false
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.publisher
+    ui_config:
+      display: overflow
+
+  # --------------------------------------------------------------- view controls
+  # Performance Overview
+
+  # An empty title fell back to the filter's own name, so the control read
+  # "Metric Set" twice over — once here and again in the heading above it.
+  # This says what to do with it instead.
+  - name: Metric Set
+    title: "Metric Set"
+    type: field_filter
+    default_value: core
+    allow_multiple_values: false
+    required: false
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.metric_set_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Trend Metric
+    title: "Trend Metric"
+    type: field_filter
+    default_value: conversions
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.trend_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Trend Paired With
+    title: "Trend Paired With"
+    type: field_filter
+    default_value: cpa
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.trend_paired_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Trend Grain
+    title: "Trend Grain"
+    type: field_filter
+    default_value: day
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.date_granularity
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Portfolio Compare By
+    title: "Compare By"
+    type: field_filter
+    default_value: campaign
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.dim_adgroup_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Portfolio Measure
+    title: "Portfolio Measure"
+    type: field_filter
+    default_value: spend
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Coverage Compare By
+    title: "Coverage Compare By"
+    type: field_filter
+    default_value: campaign
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.dim_coverage_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Coverage Metric
+    title: "Coverage Metric"
+    type: field_filter
+    default_value: impressionshare
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.coverage_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  # Performance Pacing
+
+  - name: Cumulative Metric
+    title: "Cumulative Metric"
+    type: field_filter
+    default_value: conversions
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.cumulative_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Efficiency Metric
+    title: "Efficiency Metric"
+    type: field_filter
+    default_value: cpa
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.plain_paired_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Change Breakdown
+    title: "Breakdown"
+    type: field_filter
+    default_value: campaign
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.dim_adgroup_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Change Measure
+    title: "Change Measure"
+    type: field_filter
+    default_value: conversions
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Longer Run Grain
+    title: "Longer-Run Grain"
+    type: field_filter
+    default_value: week
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.longrun_grain_v3
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Longer Run Metric
+    title: "Longer-Run Metric"
+    type: field_filter
+    default_value: conversions
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.plain_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Longer Run Paired With
+    title: "Longer-Run Paired With"
+    type: field_filter
+    default_value: cpa
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.longrun_paired_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  # Campaign Deep Dive
+
+  - name: Deep Trend Metric
+    title: "Deep Trend Metric"
+    type: field_filter
+    default_value: clicks
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.trend_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Deep Trend Paired With
+    title: "Deep Trend Paired With"
+    type: field_filter
+    default_value: convrate
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.trend_paired_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Deep Trend Grain
+    title: "Deep Trend Grain"
+    type: field_filter
+    default_value: day
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.date_granularity
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Ad Group Measure
+    title: "Ad Group Measure"
+    type: field_filter
+    default_value: spend
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Keyword View By
+    title: "Keyword View By"
+    type: field_filter
+    default_value: keyword
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.dim_keyword_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Keyword Measure
+    title: "Keyword Measure"
+    type: field_filter
+    default_value: spend
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.flex_basic_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Term View By
+    title: "Term View By"
+    type: field_filter
+    default_value: searchterm
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.dim_term_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Term Measure
+    title: "Term Measure"
+    type: field_filter
+    default_value: spend
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.flex_basic_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Intent Measure
+    title: "Intent Measure"
+    type: field_filter
+    default_value: spend
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.flex_basic_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Match Type Measure
+    title: "Match Type Measure"
+    type: field_filter
+    default_value: cpa
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.flex_basic_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Deep Coverage Highlight
+    title: "Highlight"
+    type: field_filter
+    default_value: impressionshare
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.coverage_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+
+  - name: Device Measure
+    title: "Device Measure"
+    type: field_filter
+    default_value: cpa
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Brand Measure
+    title: "Brand Measure"
+    type: field_filter
+    default_value: spend
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
+
+  - name: Conversion Type Measure
+    title: "Conversion Type Measure"
+    type: field_filter
+    default_value: conversions
+    allow_multiple_values: false
+    required: true
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.conversion_type_metric_selector
+    ui_config:
+      type: dropdown_menu
+      display: inline
 
   # ===========================================================================
   # Elements
   # ===========================================================================
+  - name: Match Type
+    title: "Match Type"
+    type: field_filter
+    default_value: ''
+    allow_multiple_values: true
+    required: false
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.match_type_label
+    ui_config:
+      type: button_group
+      display: inline
+  - name: Keyword Contains
+    title: "Keyword Contains"
+    type: field_filter
+    default_value: ''
+    allow_multiple_values: false
+    required: false
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    listens_to_filters: []
+    field: sekisuihouse_pacing_looker_dtable.keyword
+    ui_config:
+      type: advanced
+      display: inline
+
   elements:
 
-  # ------------------------------------------------------------- TAB: Conversion
-  - name: logo_conversion
+  # ===========================================================================
+  # TAB 1 — Performance Overview
+  # ===========================================================================
+
+  - name: ov_logo
     type: text
-    tab_name: Conversion
-    body_text: '<div style="display:flex;align-items:center;justify-content:center;height:100%;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height: 50px;" /></div>'
+    tab_name: Performance_Overview
+    body_text: '<div style="display:flex;align-items:center;justify-content:flex-end;height:100%;padding:0 12px 0 4px;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height:30px;display:block;" /></div>'
     row: 0
     col: 0
     width: 3
-    height: 3
-  - name: conversion_title
+    height: 2
+
+  - name: ov_vhead
     type: text
-    tab_name: Conversion
-    body_text: '<div style="display:flex;justify-content:center;align-items:center;height:56px;border-radius:16px;background:#1a73e8;box-shadow:0 2px 8px rgba(26,115,232,.25);"><span style="font-family:''Google Sans'',Roboto,Arial,sans-serif;font-size:20px;font-weight:600;color:white;letter-spacing:0.3px;">Conversion Dashboard</span></div>'
+    tab_name: Performance_Overview
+    # This tile and the caption beside it are the same height and both centre
+    # their content, so the two sit on one line by construction. Earlier
+    # attempts shifted the title with a negative margin instead, which Looker
+    # clipped at the tile edge and hid the title outright.
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:12px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:19px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Performance Overview</div></div></div>'
     row: 0
     col: 3
     width: 21
-    height: 3
+    height: 2
 
-  - name: conversion_trend
-    title: "Performance over time"
-    tab_name: Conversion
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_column
-    fields: [sekisuihouse_pacing_looker_dtable.dynamic_date, sekisuihouse_pacing_looker_dtable.metric_1,
-      sekisuihouse_pacing_looker_dtable.metric_2]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.dynamic_date]
-    limit: 500
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    show_view_names: false
-    show_y_axis_labels: true
-    show_x_axis_ticks: true
-    y_axis_scale_mode: linear
-    stacking: ''
-    show_value_labels: false
-    label_density: 25
-    legend_position: center
-    point_style: none
-    show_null_points: false
-    interpolation: linear
-    series_types:
-      sekisuihouse_pacing_looker_dtable.metric_2: line
-    series_colors:
-      sekisuihouse_pacing_looker_dtable.metric_1: "#f4a142"
-      sekisuihouse_pacing_looker_dtable.metric_2: "#1a73e8"
-    y_axes: [{label: '', orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.metric_1,
-            id: sekisuihouse_pacing_looker_dtable.metric_1, name: Bars}], showLabels: true,
-        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
-        type: linear, valueFormat: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'}, {label: '', orientation: right, series: [{axisId: sekisuihouse_pacing_looker_dtable.metric_2,
-            id: sekisuihouse_pacing_looker_dtable.metric_2, name: Line}], showLabels: true,
-        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
-        type: linear}]
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type
-      Select 1st Metric: sekisuihouse_pacing_looker_dtable.metric_1_selector
-      Select 2nd Metric: sekisuihouse_pacing_looker_dtable.metric_2_selector
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-    row: 4
+  - name: ov_sect_snapshot
+    type: text
+    tab_name: Performance_Overview
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:10px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:15px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Performance snapshot</div></div></div>'
+    row: 3
     col: 0
     width: 24
-    height: 8
+    height: 2
 
-  - name: Select 1st Metric
+  - name: Metric Set
     type: filter
-    tab_name: Conversion
-    row: 3
+    tab_name: Performance_Overview
+    row: 5
     col: 0
-    width: 8
+    width: 24
     height: 1
 
-  - name: Select 2nd Metric
-    type: filter
-    tab_name: Conversion
-    row: 3
+  - name: ov_kpi_1
+    title: ''
+    tab_name: Performance_Overview
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_kpi_1, sekisuihouse_pacing_looker_dtable.kpi_1_prior,
+      sekisuihouse_pacing_looker_dtable.kpi_1_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Metric Set: sekisuihouse_pacing_looker_dtable.kpi_1_selector
+    row: 6
+    col: 0
+    width: 4
+    height: 4
+
+  - name: ov_kpi_2
+    title: ''
+    tab_name: Performance_Overview
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_kpi_2_sel, sekisuihouse_pacing_looker_dtable.kpi_2_sel_prior,
+      sekisuihouse_pacing_looker_dtable.kpi_2_sel_delta_pct, sekisuihouse_pacing_looker_dtable.win_sel_conversions]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Metric Set: sekisuihouse_pacing_looker_dtable.kpi_2_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 6
+    col: 4
+    width: 4
+    height: 4
+
+  - name: ov_kpi_3
+    title: ''
+    tab_name: Performance_Overview
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_kpi_3_sel, sekisuihouse_pacing_looker_dtable.kpi_3_sel_prior,
+      sekisuihouse_pacing_looker_dtable.kpi_3_sel_delta_pct, sekisuihouse_pacing_looker_dtable.win_sel_conversions]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Metric Set: sekisuihouse_pacing_looker_dtable.kpi_3_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 6
     col: 8
-    width: 8
-    height: 1
+    width: 4
+    height: 4
 
-  - name: Select 1st Metric (Breakdown)
+  - name: ov_kpi_4
+    title: ''
+    tab_name: Performance_Overview
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_kpi_4_sel, sekisuihouse_pacing_looker_dtable.kpi_4_sel_prior,
+      sekisuihouse_pacing_looker_dtable.kpi_4_sel_delta_pct, sekisuihouse_pacing_looker_dtable.win_sel_conversions]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Metric Set: sekisuihouse_pacing_looker_dtable.kpi_4_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 6
+    col: 12
+    width: 4
+    height: 4
+
+  - name: ov_kpi_5
+    title: ''
+    tab_name: Performance_Overview
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_kpi_5_sel, sekisuihouse_pacing_looker_dtable.kpi_5_sel_prior,
+      sekisuihouse_pacing_looker_dtable.kpi_5_sel_delta_pct, sekisuihouse_pacing_looker_dtable.win_sel_conversions]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Metric Set: sekisuihouse_pacing_looker_dtable.kpi_5_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 6
+    col: 16
+    width: 4
+    height: 4
+
+  - name: ov_kpi_6
+    title: ''
+    tab_name: Performance_Overview
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_kpi_6_sel, sekisuihouse_pacing_looker_dtable.kpi_6_sel_prior,
+      sekisuihouse_pacing_looker_dtable.kpi_6_sel_delta_pct, sekisuihouse_pacing_looker_dtable.win_sel_conversions]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Metric Set: sekisuihouse_pacing_looker_dtable.kpi_6_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 6
+    col: 20
+    width: 4
+    height: 4
+
+  # --------------------------------------------------------- recent trend
+  - name: Trend Metric
     type: filter
-    tab_name: Conversion
+    tab_name: Performance_Overview
     row: 12
     col: 0
     width: 8
     height: 1
 
-  - name: Breakdown 1
+  - name: Trend Paired With
     type: filter
-    tab_name: Conversion
+    tab_name: Performance_Overview
     row: 12
     col: 8
     width: 8
     height: 1
 
-  - name: Breakdown 2
+  - name: Trend Grain
     type: filter
-    tab_name: Conversion
+    tab_name: Performance_Overview
     row: 12
     col: 16
     width: 8
     height: 1
 
-  - name: conversion_breakdown_vs
-    title: "Breakdown comparison"
-    tab_name: Conversion
+  - name: ov_sect_trend
+    type: text
+    tab_name: Performance_Overview
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:10px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:15px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Recent performance trend</div><div style="font-size:13px;color:#D7D2CE;text-align:center;margin-top:3px;">How did performance move over the selected period?</div></div></div>'
+    row: 10
+    col: 0
+    width: 24
+    height: 2
+
+  - name: ov_trend
+    title: ''
+    tab_name: Performance_Overview
     model: sekisuihouse_pacing
     explore: sekisuihouse_pacing_looker_dtable
-    type: looker_bar
-    fields: [sekisuihouse_pacing_looker_dtable.breakdown_1, sekisuihouse_pacing_looker_dtable.breakdown_2,
-      sekisuihouse_pacing_looker_dtable.metric_conv_s2]
-    pivots: [sekisuihouse_pacing_looker_dtable.breakdown_2]
+    type: looker_column
+    series_colors:
+      sekisuihouse_pacing_looker_dtable.popup_trend_metric: "#F39A72"
+      sekisuihouse_pacing_looker_dtable.trend_metric_prior: "#B9B0A9"
+      sekisuihouse_pacing_looker_dtable.trend_paired_current: "#C95773"
+      sekisuihouse_pacing_looker_dtable.trend_paired_prior: "#9D8D82"
+    note_text: "Common pairings — Impressions vs Clicks: is traffic keeping pace with visibility? Clicks vs CPC: are we paying more for the same traffic? Spend vs Conversions: is added spend producing added results? Conversions vs CPA: are results growing efficiently? Clicks vs Conversion Rate: is a change coming from traffic or from the site? Revenue vs ROAS: is value growing efficiently? CPA vs ROAS: are lead cost and return moving together? CPC vs Search Impr. Share: are we paying more to hold our position?"
+    note_display: hover
+    note_state: collapsed
+    # A comparing tile now, not a trending one: Date Range goes into the
+    # templated scorecard_date_range and in_cmp_scope prunes the scan, so both
+    # windows are in scope. Pivoting cmp_window_label turns the two measures
+    # into the prototype's four series — metric and paired metric, each
+    # current and comparison. The comparison window is whatever the
+    # dashboard's Compare filter says; the tile has no control of its own.
+    fields: [sekisuihouse_pacing_looker_dtable.cmp_aligned_date, sekisuihouse_pacing_looker_dtable.popup_trend_metric,
+      sekisuihouse_pacing_looker_dtable.trend_metric_prior, sekisuihouse_pacing_looker_dtable.trend_paired_current,
+      sekisuihouse_pacing_looker_dtable.trend_paired_prior]
     filters:
       sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.metric_conv_s2 desc 0]
-    limit: 25
-    column_limit: 12
-    stacking: normal
-    show_view_names: false
-    show_value_labels: false
-    legend_position: center
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.cmp_aligned_date]
+    limit: 500
     x_axis_gridlines: false
     y_axis_gridlines: true
-    value_format: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'
-    y_axes: [{label: '', orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.metric_conv_s2,
-            id: sekisuihouse_pacing_looker_dtable.metric_conv_s2, name: Bars}], showLabels: true,
-        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
-        type: linear, valueFormat: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'}]
+    show_view_names: false
+    stacking: ''
+    show_value_labels: false
+    label_density: 25
+    legend_position: center
+    point_style: circle
+    interpolation: linear
+    show_null_points: false
+    series_types:
+      sekisuihouse_pacing_looker_dtable.trend_paired_current: line
+      sekisuihouse_pacing_looker_dtable.trend_paired_prior: line
+    y_axes: [{orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.popup_trend_metric,
+            id: sekisuihouse_pacing_looker_dtable.popup_trend_metric, name: Bars}, {axisId: sekisuihouse_pacing_looker_dtable.trend_metric_prior,
+            id: sekisuihouse_pacing_looker_dtable.trend_metric_prior, name: Bars comparison}],
+        showLabels: true, showValues: true, unpinAxis: false, tickDensity: default,
+        tickDensityCustom: 5, type: linear}, {orientation: right, series: [
+          {axisId: sekisuihouse_pacing_looker_dtable.trend_paired_current, id: sekisuihouse_pacing_looker_dtable.trend_paired_current,
+            name: Line}, {axisId: sekisuihouse_pacing_looker_dtable.trend_paired_prior, id: sekisuihouse_pacing_looker_dtable.trend_paired_prior,
+            name: Line comparison}], showLabels: true, showValues: true, unpinAxis: false,
+        tickDensity: default, tickDensityCustom: 5, type: linear}]
     listen:
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
       Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
       Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type
-      Select 1st Metric (Breakdown): sekisuihouse_pacing_looker_dtable.metric_selector_conv_s2
-      Breakdown 1: sekisuihouse_pacing_looker_dtable.breakdown_1_selector
-      Breakdown 2: sekisuihouse_pacing_looker_dtable.breakdown_2_selector
+      Trend Metric: sekisuihouse_pacing_looker_dtable.trend_metric_selector
+      Trend Paired With: sekisuihouse_pacing_looker_dtable.trend_paired_selector
+      Trend Grain: sekisuihouse_pacing_looker_dtable.date_granularity
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
     row: 13
     col: 0
     width: 24
     height: 8
 
-  - name: Select 1st Metric (Top Campaigns)
+  # ----------------------------------------------------------- portfolio
+  - name: Portfolio Compare By
     type: filter
-    tab_name: Conversion
-    row: 21
+    tab_name: Performance_Overview
+    row: 24
     col: 0
-    width: 8
-    height: 1
+    width: 12
+    height: 2
 
-  - name: Breakdown (Over Time)
+  - name: Portfolio Measure
     type: filter
-    tab_name: Conversion
-    row: 21
-    col: 8
-    width: 8
-    height: 1
-
-  - name: conversion_by_campaign
-    title: "Breakdown over time"
-    tab_name: Conversion
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_column
-    fields: [sekisuihouse_pacing_looker_dtable.dynamic_date, sekisuihouse_pacing_looker_dtable.breakdown_1,
-      sekisuihouse_pacing_looker_dtable.metric_conv_s3]
-    pivots: [sekisuihouse_pacing_looker_dtable.breakdown_1]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.dynamic_date]
-    limit: 500
-    column_limit: 20
-    show_view_names: false
-    show_value_labels: false
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    legend_position: center
-    stacking: normal
-    value_format: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'
-    series_colors:
-      sekisuihouse_pacing_looker_dtable.metric_conv_s3: "#1a73e8"
-    y_axes: [{label: '', orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.metric_conv_s3,
-            id: sekisuihouse_pacing_looker_dtable.metric_conv_s3, name: Bars}], showLabels: true,
-        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
-        type: linear, valueFormat: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'}]
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type
-      Select 1st Metric (Top Campaigns): sekisuihouse_pacing_looker_dtable.metric_selector_conv_s3
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-      Breakdown (Over Time): sekisuihouse_pacing_looker_dtable.breakdown_dimension_overtime_selector
-    row: 22
-    col: 0
-    width: 24
-    height: 8
-
-  # ---------------------------------------------------------------- TAB: Traffic
-  - name: logo_traffic
-    type: text
-    tab_name: Traffic
-    body_text: '<div style="display:flex;align-items:center;justify-content:center;height:100%;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height: 50px;" /></div>'
-    row: 0
-    col: 0
-    width: 3
-    height: 3
-  - name: traffic_title
-    type: text
-    tab_name: Traffic
-    body_text: '<div style="display:flex;justify-content:center;align-items:center;height:56px;border-radius:16px;background:#1a73e8;box-shadow:0 2px 8px rgba(26,115,232,.25);"><span style="font-family:''Google Sans'',Roboto,Arial,sans-serif;font-size:20px;font-weight:600;color:white;letter-spacing:0.3px;">Traffic Dashboard</span></div>'
-    row: 0
-    col: 3
-    width: 21
-    height: 3
-
-  - name: Select 1st Metric (Traffic Trend)
-    type: filter
-    tab_name: Traffic
-    row: 3
-    col: 0
-    width: 8
-    height: 1
-
-  - name: traffic_trend
-    title: "Clicks & CTR over time"
-    tab_name: Traffic
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_column
-    fields: [sekisuihouse_pacing_looker_dtable.dynamic_date, sekisuihouse_pacing_looker_dtable.total_clicks,
-      sekisuihouse_pacing_looker_dtable.traffic_trend_metric_1]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.dynamic_date]
-    limit: 500
-    column_limit: 20
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    show_view_names: false
-    stacking: normal
-    show_value_labels: false
-    legend_position: center
-    point_style: none
-    interpolation: linear
-    series_types:
-      sekisuihouse_pacing_looker_dtable.traffic_trend_metric_1: line
-    series_colors:
-      sekisuihouse_pacing_looker_dtable.total_clicks: "#f4a142"
-      sekisuihouse_pacing_looker_dtable.traffic_trend_metric_1: "#1a73e8"
-    value_format: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'
-    y_axes: [{label: '', orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.total_clicks,
-            id: sekisuihouse_pacing_looker_dtable.total_clicks, name: Bars}], showLabels: true,
-        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
-        type: linear, valueFormat: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'}, {label: '', orientation: right, series: [{axisId: sekisuihouse_pacing_looker_dtable.traffic_trend_metric_1,
-            id: sekisuihouse_pacing_looker_dtable.traffic_trend_metric_1, name: Line}], showLabels: true,
-        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
-        type: linear, valueFormat: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'}]
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type_filter
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-      Select 1st Metric (Traffic Trend): sekisuihouse_pacing_looker_dtable.traffic_trend_metric_selector
-    row: 4
-    col: 0
-    width: 24
-    height: 8
-
-  - name: Select 1st Metric (Traffic Breakdown)
-    type: filter
-    tab_name: Traffic
-    row: 11
-    col: 0
-    width: 8
-    height: 1
-
-  - name: Traffic Breakdown 1
-    type: filter
-    tab_name: Traffic
-    row: 11
-    col: 8
-    width: 8
-    height: 1
-
-  - name: Traffic Breakdown 2
-    type: filter
-    tab_name: Traffic
-    row: 11
-    col: 16
-    width: 8
-    height: 1
-
-  - name: traffic_breakdown_vs
-    title: "Clicks — Breakdown 1 vs Breakdown 2"
-    tab_name: Traffic
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_bar
-    fields: [sekisuihouse_pacing_looker_dtable.traffic_breakdown_1, sekisuihouse_pacing_looker_dtable.traffic_breakdown_2,
-      sekisuihouse_pacing_looker_dtable.traffic_breakdown_metric_1]
-    pivots: [sekisuihouse_pacing_looker_dtable.traffic_breakdown_2]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.traffic_breakdown_metric_1 desc 0]
-    limit: 25
-    column_limit: 12
-    stacking: normal
-    show_view_names: false
-    show_value_labels: false
-    legend_position: center
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    y_axes: [{label: '', orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.traffic_breakdown_metric_1,
-            id: sekisuihouse_pacing_looker_dtable.traffic_breakdown_metric_1, name: Bars}], showLabels: true,
-        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
-        type: linear, valueFormat: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'}]
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-      Select 1st Metric (Traffic Breakdown): sekisuihouse_pacing_looker_dtable.traffic_breakdown_metric_selector
-      Traffic Breakdown 1: sekisuihouse_pacing_looker_dtable.traffic_breakdown_1_selector
-      Traffic Breakdown 2: sekisuihouse_pacing_looker_dtable.traffic_breakdown_2_selector
-    row: 12
-    col: 0
-    width: 24
-    height: 8
-
-  - name: Select 1st Metric (Traffic Campaign)
-    type: filter
-    tab_name: Traffic
-    row: 19
-    col: 0
-    width: 6
-    height: 1
-
-  - name: Clicks by campaign (Dimension)
-    type: filter
-    tab_name: Traffic
-    row: 19
-    col: 6
-    width: 6
-    height: 1
-
-  - name: traffic_by_campaign
-    title: "Clicks by campaign"
-    tab_name: Traffic
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_column
-    fields: [sekisuihouse_pacing_looker_dtable.dynamic_date, sekisuihouse_pacing_looker_dtable.traffic_by_campaign_dimension,
-      sekisuihouse_pacing_looker_dtable.traffic_campaign_metric_1]
-    pivots: [sekisuihouse_pacing_looker_dtable.traffic_by_campaign_dimension]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.dynamic_date]
-    limit: 500
-    column_limit: 20
-    show_view_names: false
-    show_value_labels: false
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    legend_position: center
-    stacking: normal
-    value_format: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'
-    series_colors:
-      sekisuihouse_pacing_looker_dtable.traffic_campaign_metric_1: "#1a73e8"
-    y_axes: [{label: '', orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.traffic_campaign_metric_1,
-            id: sekisuihouse_pacing_looker_dtable.traffic_campaign_metric_1, name: Bars}], showLabels: true,
-        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
-        type: linear, valueFormat: '[>=1000000]0.0,,"M";[>=1000]0.0,"K";#,##0'}]
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type_filter
-      Select 1st Metric (Traffic Campaign): sekisuihouse_pacing_looker_dtable.traffic_campaign_metric_selector
-      Clicks by campaign (Dimension): sekisuihouse_pacing_looker_dtable.traffic_by_campaign_dimension_selector
-    row: 20
-    col: 0
-    width: 24
-    height: 8
-
-  # -------------------------------------------------------------- TAB: Targeting
-  - name: logo_targeting
-    type: text
-    tab_name: Targeting
-    body_text: '<div style="display:flex;align-items:center;justify-content:center;height:100%;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height: 50px;" /></div>'
-    row: 0
-    col: 0
-    width: 3
-    height: 3
-  - name: targeting_title
-    type: text
-    tab_name: Targeting
-    body_text: '<div style="display:flex;justify-content:center;align-items:center;height:56px;border-radius:16px;background:#1a73e8;box-shadow:0 2px 8px rgba(26,115,232,.25);"><span style="font-family:''Google Sans'',Roboto,Arial,sans-serif;font-size:20px;font-weight:600;color:white;letter-spacing:0.3px;">Targeting Dashboard</span></div>'
-    row: 0
-    col: 3
-    width: 21
-    height: 3
-
-  - name: Select 1st Metric (Targeting Trend)
-    type: filter
-    tab_name: Targeting
-    row: 3
-    col: 0
-    width: 8
-    height: 1
-
-  - name: targeting_clicks_trend
-    title: "Clicks over time"
-    tab_name: Targeting
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_area
-    fields: [sekisuihouse_pacing_looker_dtable.date_date, sekisuihouse_pacing_looker_dtable.targeting_trend_metric_1]
-    fill_fields: [sekisuihouse_pacing_looker_dtable.date_date]
-    filters:
-      sekisuihouse_pacing_looker_dtable.keyword: "-NULL,-\"\""
-      sekisuihouse_pacing_looker_dtable.granularity: "Keyword"
-    sorts: [sekisuihouse_pacing_looker_dtable.date_date]
-    limit: 500
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    show_view_names: false
-    stacking: ''
-    point_style: none
-    interpolation: linear
-    show_value_labels: false
-    legend_position: center
-    series_colors:
-      sekisuihouse_pacing_looker_dtable.targeting_trend_metric_1: "#1a73e8"
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-      Keyword: sekisuihouse_pacing_looker_dtable.keyword
-      Select 1st Metric (Targeting Trend): sekisuihouse_pacing_looker_dtable.targeting_trend_metric_selector
-    row: 4
-    col: 0
-    width: 24
-    height: 8
-
-  - name: Keyword (Text)
-    type: filter
-    tab_name: Targeting
-    row: 11
-    col: 0
-    width: 6
-    height: 1
-
-  - name: targeting_keywords
-    title: "Keywords"
-    tab_name: Targeting
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_grid
-    fields: [sekisuihouse_pacing_looker_dtable.keyword, sekisuihouse_pacing_looker_dtable.total_cost,
-      sekisuihouse_pacing_looker_dtable.total_clicks, sekisuihouse_pacing_looker_dtable.total_conversions_measure,
-      sekisuihouse_pacing_looker_dtable.ctr, sekisuihouse_pacing_looker_dtable.cpc, sekisuihouse_pacing_looker_dtable.total_impressions,
-      sekisuihouse_pacing_looker_dtable.conversion_rate]
-    filters:
-      sekisuihouse_pacing_looker_dtable.keyword: "-NULL,-\"\""
-      sekisuihouse_pacing_looker_dtable.granularity: "Keyword"
-    sorts: [sekisuihouse_pacing_looker_dtable.total_clicks desc]
-    limit: 500
-    show_view_names: false
-    show_row_numbers: false
-    show_totals: true
-    show_row_totals: false
-    table_theme: white
-    limit_displayed_rows: false
-    enable_conditional_formatting: false
-    header_font_size: 12
-    rows_font_size: 12
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Keyword (Text): sekisuihouse_pacing_looker_dtable.keyword
-    row: 12
-    col: 0
-    width: 24
-    height: 9
-
-  - name: Ad Group
-    type: filter
-    tab_name: Targeting
-    row: 21
-    col: 0
-    width: 8
-    height: 1
-
-  - name: Select 1st Metric (Targeting Search)
-    type: filter
-    tab_name: Targeting
-    row: 21
-    col: 8
-    width: 8
-    height: 1
-
-  - name: targeting_search_terms
-    title: "Search terms"
-    tab_name: Targeting
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_grid
-    fields: [sekisuihouse_pacing_looker_dtable.search_term, sekisuihouse_pacing_looker_dtable.total_cost,
-      sekisuihouse_pacing_looker_dtable.total_clicks, sekisuihouse_pacing_looker_dtable.total_conversions_measure,
-      sekisuihouse_pacing_looker_dtable.ctr, sekisuihouse_pacing_looker_dtable.cpc, sekisuihouse_pacing_looker_dtable.total_impressions,
-      sekisuihouse_pacing_looker_dtable.conversion_rate]
-    filters:
-      sekisuihouse_pacing_looker_dtable.keyword: "-NULL,-\"\""
-      sekisuihouse_pacing_looker_dtable.granularity: "Search Term"
-    sorts: [sekisuihouse_pacing_looker_dtable.total_clicks desc]
-    limit: 500
-    show_view_names: false
-    show_row_numbers: false
-    show_totals: true
-    show_row_totals: false
-    table_theme: white
-    limit_displayed_rows: false
-    header_font_size: 12
-    rows_font_size: 12
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
-      Keyword: sekisuihouse_pacing_looker_dtable.keyword
-      Select 1st Metric (Targeting Search): sekisuihouse_pacing_looker_dtable.targeting_search_metric_selector
-    row: 22
-    col: 0
-    width: 24
-    height: 9
-
-  # --------------------------------------------------------------- TAB: Creative
-  - name: logo_creative
-    type: text
-    tab_name: Creative
-    body_text: '<div style="display:flex;align-items:center;justify-content:center;height:100%;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height: 50px;" /></div>'
-    row: 0
-    col: 0
-    width: 3
-    height: 3
-  - name: creative_title
-    type: text
-    tab_name: Creative
-    body_text: '<div style="display:flex;justify-content:center;align-items:center;height:56px;border-radius:16px;background:#1a73e8;box-shadow:0 2px 8px rgba(26,115,232,.25);"><span style="font-family:''Google Sans'',Roboto,Arial,sans-serif;font-size:20px;font-weight:600;color:white;letter-spacing:0.3px;">Creative Dashboard</span></div>'
-    row: 0
-    col: 3
-    width: 21
-    height: 3
-
-  - name: creative_clicks_ctr
-    title: "Clicks & CTR"
-    tab_name: Creative
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_column
-    fields: [sekisuihouse_pacing_looker_dtable.dynamic_date, sekisuihouse_pacing_looker_dtable.total_clicks,
-      sekisuihouse_pacing_looker_dtable.ctr]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.total_clicks desc]
-    limit: 100
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    show_view_names: false
-    stacking: ''
-    show_value_labels: false
-    legend_position: center
-    point_style: none
-    interpolation: linear
-    series_types:
-      sekisuihouse_pacing_looker_dtable.ctr: line
-    series_colors:
-      sekisuihouse_pacing_looker_dtable.total_clicks: "#1a73e8"
-      sekisuihouse_pacing_looker_dtable.ctr: "#f4a142"
-    y_axes: [{label: Clicks, orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.total_clicks,
-            id: sekisuihouse_pacing_looker_dtable.total_clicks, name: Clicks}], showLabels: true,
-        showValues: true, unpinAxis: false, tickDensity: default, type: linear}, {label: CTR,
-        orientation: right, series: [{axisId: sekisuihouse_pacing_looker_dtable.ctr, id: sekisuihouse_pacing_looker_dtable.ctr,
-            name: CTR}], showLabels: true, showValues: true, unpinAxis: false, tickDensity: default,
-        type: linear}]
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-    row: 3
-    col: 0
-    width: 24
-    height: 8
-
-  - name: creative_lost_is_rank
-    title: "Search Lost IS (Rank) by campaign"
-    tab_name: Creative
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_bar
-    fields: [sekisuihouse_pacing_looker_dtable.campaign, sekisuihouse_pacing_looker_dtable.search_lost_is_rank_pct_static_metrics]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.search_lost_is_rank_pct_static_metrics desc]
-    limit: 10
-    show_view_names: false
-    show_value_labels: false
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    legend_position: center
-    series_colors:
-      sekisuihouse_pacing_looker_dtable.search_lost_is_rank_pct_static_metrics: "#1a73e8"
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-    row: 11
-    col: 0
-    width: 24
-    height: 9
-
-  # ------------------------------------------------------------ TAB: Competition
-  - name: logo_competition
-    type: text
-    tab_name: Competition
-    body_text: '<div style="display:flex;align-items:center;justify-content:center;height:100%;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height: 50px;" /></div>'
-    row: 0
-    col: 0
-    width: 3
-    height: 3
-  - name: competition_title
-    type: text
-    tab_name: Competition
-    body_text: '<div style="display:flex;justify-content:center;align-items:center;height:56px;border-radius:16px;background:#1a73e8;box-shadow:0 2px 8px rgba(26,115,232,.25);"><span style="font-family:''Google Sans'',Roboto,Arial,sans-serif;font-size:20px;font-weight:600;color:white;letter-spacing:0.3px;">Competition Dashboard</span></div>'
-    row: 0
-    col: 3
-    width: 21
-    height: 3
-
-  - name: Segment 1
-    type: filter
-    tab_name: Competition
-    row: 3
-    col: 0
-    width: 8
-    height: 1
-
-  - name: Segment 2
-    type: filter
-    tab_name: Competition
-    row: 3
-    col: 8
-    width: 8
-    height: 1
-
-  - name: Segment 3
-    type: filter
-    tab_name: Competition
-    row: 3
-    col: 16
-    width: 8
-    height: 1
-
-  - name: competition_is_trend
-    title: "Impression Share over time"
-    tab_name: Competition
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_line
-    fields: [sekisuihouse_pacing_looker_dtable.date_date, sekisuihouse_pacing_looker_dtable.breakdown_1,
-      sekisuihouse_pacing_looker_dtable.impression_share_avg_static_metrics]
-    pivots: [sekisuihouse_pacing_looker_dtable.breakdown_1]
-    fill_fields: [sekisuihouse_pacing_looker_dtable.date_date]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.date_date, sekisuihouse_pacing_looker_dtable.breakdown_1]
-    limit: 500
-    column_limit: 10
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    show_view_names: false
-    point_style: none
-    interpolation: linear
-    show_value_labels: false
-    legend_position: center
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Breakdown 1: sekisuihouse_pacing_looker_dtable.breakdown_1_selector
-    row: 4
-    col: 0
-    width: 24
-    height: 8
-
-  - name: competition_is_by_campaign
-    title: "Impression Share by campaign"
-    tab_name: Competition
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_bar
-    fields: [sekisuihouse_pacing_looker_dtable.campaign, sekisuihouse_pacing_looker_dtable.breakdown_1,
-      sekisuihouse_pacing_looker_dtable.impression_share_avg_static_metrics]
-    pivots: [sekisuihouse_pacing_looker_dtable.breakdown_1]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.impression_share_avg_static_metrics desc 0]
-    limit: 10
-    column_limit: 10
-    show_view_names: false
-    show_value_labels: false
-    stacking: ''
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    legend_position: center
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Breakdown 1: sekisuihouse_pacing_looker_dtable.breakdown_1_selector
-    row: 11
-    col: 0
-    width: 24
-    height: 9
-
-
-  # ----------------------------------------------------------------- TAB: Pacing
-  - name: logo_pacing
-    type: text
-    tab_name: Pacing
-    body_text: '<div style="display:flex;align-items:center;justify-content:center;height:100%;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height: 50px;" /></div>'
-    row: 0
-    col: 0
-    width: 3
-    height: 3
-  - name: pacing_title
-    type: text
-    tab_name: Pacing
-    body_text: '<div style="display:flex;justify-content:center;align-items:center;height:56px;border-radius:16px;background:#1a73e8;box-shadow:0 2px 8px rgba(26,115,232,.25);"><span style="font-family:''Google Sans'',Roboto,Arial,sans-serif;font-size:20px;font-weight:600;color:white;letter-spacing:0.3px;">Pacing Dashboard</span></div>'
-    row: 0
-    col: 3
-    width: 21
-    height: 3
-  - name: pacing_cost_by_bli
-    title: "Cost by Budget Line Item"
-    tab_name: Pacing
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_bar
-    fields: [sekisuihouse_pacing_looker_dtable.budget_line_item, sekisuihouse_pacing_looker_dtable.total_cost]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.total_cost desc]
-    limit: 12
-    show_view_names: false
-    show_value_labels: false
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    legend_position: center
-    series_colors:
-      sekisuihouse_pacing_looker_dtable.total_cost: "#1a73e8"
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Budget Line Item: sekisuihouse_pacing_looker_dtable.budget_line_item
-    row: 3
-    col: 0
-    width: 24
-    height: 8
-
-  - name: pacing_cost_trend
-    title: "Cost over time"
-    tab_name: Pacing
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_area
-    fields: [sekisuihouse_pacing_looker_dtable.dynamic_date, sekisuihouse_pacing_looker_dtable.total_cost]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.dynamic_date]
-    limit: 1000
-    x_axis_gridlines: false
-    y_axis_gridlines: true
-    show_view_names: false
-    stacking: ''
-    point_style: none
-    interpolation: linear
-    show_value_labels: false
-    legend_position: center
-    series_colors:
-      sekisuihouse_pacing_looker_dtable.total_cost: "#1a73e8"
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Budget Line Item: sekisuihouse_pacing_looker_dtable.budget_line_item
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-    row: 11
-    col: 0
-    width: 24
-    height: 8
-
-  - name: pacing_budget_table
-    title: "Budget vs Cost"
-    tab_name: Pacing
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_grid
-    fields: [sekisuihouse_pacing_looker_dtable.budget_line_item, sekisuihouse_pacing_looker_dtable.total_budget,
-      sekisuihouse_pacing_looker_dtable.total_cost, sekisuihouse_pacing_looker_dtable.budget_utilization]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.total_cost desc]
-    limit: 500
-    show_view_names: false
-    show_row_numbers: false
-    show_totals: true
-    show_row_totals: false
-    table_theme: white
-    header_font_size: 12
-    rows_font_size: 12
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Budget Line Item: sekisuihouse_pacing_looker_dtable.budget_line_item
-    row: 19
-    col: 0
-    width: 24
-    height: 8
-
-  # ------------------------------------------------------------------- TAB: DUMP
-  - name: logo_dump
-    type: text
-    tab_name: Dump
-    body_text: '<div style="display:flex;align-items:center;justify-content:center;height:100%;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height: 50px;" /></div>'
-    row: 0
-    col: 0
-    width: 3
-    height: 3
-  - name: dump_title
-    type: text
-    tab_name: Dump
-    body_text: '<div style="display:flex;justify-content:center;align-items:center;height:56px;border-radius:16px;background:#1a73e8;box-shadow:0 2px 8px rgba(26,115,232,.25);"><span style="font-family:''Google Sans'',Roboto,Arial,sans-serif;font-size:20px;font-weight:600;color:white;letter-spacing:0.3px;">Dump Tables Dashboard</span></div>'
-    row: 0
-    col: 3
-    width: 21
-    height: 3
-  - name: scorecard_impressions
-    title: "Impressions"
-    tab_name: Dump
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: single_value
-    fields: [sekisuihouse_pacing_looker_dtable.impressions_current_display,
-      sekisuihouse_pacing_looker_dtable.impressions_pop_change]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    single_value_title: "Impressions"
-    show_single_value_title: true
-    comparison_label: "vs previous period"
-    comparison_type: change
-    comparison_reverse_colors: false
-    show_comparison: true
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type
-    row: 11
-    col: 0
-    width: 8
-    height: 4
-
-  - name: scorecard_clicks
-    title: "Clicks"
-    tab_name: Dump
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: single_value
-    fields: [sekisuihouse_pacing_looker_dtable.clicks_current_display,
-      sekisuihouse_pacing_looker_dtable.clicks_pop_change]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    single_value_title: "Clicks"
-    show_single_value_title: true
-    comparison_label: "vs previous period"
-    comparison_type: change
-    comparison_reverse_colors: false
-    show_comparison: true
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type
-    row: 11
-    col: 8
-    width: 8
-    height: 4
-
-  - name: scorecard_cost
-    title: "Cost"
-    tab_name: Dump
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: single_value
-    fields: [sekisuihouse_pacing_looker_dtable.cost_current_display,
-      sekisuihouse_pacing_looker_dtable.cost_pop_change]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    single_value_title: "Cost"
-    show_single_value_title: true
-    comparison_label: "vs previous period"
-    comparison_type: change
-    comparison_reverse_colors: false
-    show_comparison: true
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type
-    row: 11
-    col: 16
-    width: 8
-    height: 4
-
-  - name: scorecard_conversions
-    title: "Conversions"
-    tab_name: Dump
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: single_value
-    fields: [sekisuihouse_pacing_looker_dtable.conversions_current_display,
-      sekisuihouse_pacing_looker_dtable.conversions_pop_change]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    single_value_title: "Conversions"
-    show_single_value_title: true
-    comparison_label: "vs previous period"
-    comparison_type: change
-    comparison_reverse_colors: false
-    show_comparison: true
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type
-    row: 15
-    col: 0
-    width: 8
-    height: 4
-
-  - name: scorecard_ctr
-    title: "CTR"
-    tab_name: Dump
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: single_value
-    fields: [sekisuihouse_pacing_looker_dtable.ctr_current_display,
-      sekisuihouse_pacing_looker_dtable.ctr_pop_change]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    single_value_title: "CTR"
-    show_single_value_title: true
-    comparison_label: "vs previous period"
-    comparison_type: change
-    comparison_reverse_colors: false
-    show_comparison: true
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type
-    row: 15
-    col: 8
-    width: 8
-    height: 4
-
-  - name: scorecard_cpa
-    title: "CPA"
-    tab_name: Dump
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: single_value
-    fields: [sekisuihouse_pacing_looker_dtable.cpa_current_display,
-      sekisuihouse_pacing_looker_dtable.cpa_pop_change]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    single_value_title: "CPA"
-    show_single_value_title: true
-    comparison_label: "vs previous period"
-    comparison_type: change
-    comparison_reverse_colors: false
-    show_comparison: true
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type
-    row: 15
-    col: 16
-    width: 8
-    height: 4
-
-  - name: Dump Dimension
-    type: filter
-    tab_name: Dump
-    row: 19
-    col: 0
-    width: 8
-    height: 1
-
-  - name: Dump Metric
-    type: filter
-    tab_name: Dump
-    row: 19
-    col: 8
-    width: 8
-    height: 1
-
-  - name: Select Date Granularity
-    type: filter
-    tab_name: Dump
-    row: 19
-    col: 16
-    width: 8
-    height: 1
-
-  - name: dump_campaign_table
-    title: "Campaign dump"
-    tab_name: Dump
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_grid
-    fields: [sekisuihouse_pacing_looker_dtable.dynamic_date, sekisuihouse_pacing_looker_dtable.dump_selected_dimension,
-      sekisuihouse_pacing_looker_dtable.dump_selected_metric, sekisuihouse_pacing_looker_dtable.cpc,
-      sekisuihouse_pacing_looker_dtable.total_impressions, sekisuihouse_pacing_looker_dtable.total_cost,
-      sekisuihouse_pacing_looker_dtable.total_conversions_filtered, sekisuihouse_pacing_looker_dtable.conversion_type_count,
-      sekisuihouse_pacing_looker_dtable.ctr, sekisuihouse_pacing_looker_dtable.conversion_rate_filtered,
-      sekisuihouse_pacing_looker_dtable.cpa_filtered, sekisuihouse_pacing_looker_dtable.roas_filtered]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.dynamic_date, sekisuihouse_pacing_looker_dtable.dump_selected_metric desc]
-    limit: 500
-    show_view_names: false
-    show_row_numbers: false
-    show_totals: true
-    show_row_totals: false
-    table_theme: white
-    header_font_size: 12
-    rows_font_size: 12
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
-      Conversion Type: sekisuihouse_pacing_looker_dtable.conversion_type_filter
-      Dump Dimension: sekisuihouse_pacing_looker_dtable.dump_dimension_selector
-      Dump Metric: sekisuihouse_pacing_looker_dtable.dump_metric_selector
-      Select Date Granularity: sekisuihouse_pacing_looker_dtable.date_granularity
-    row: 20
-    col: 0
-    width: 24
-    height: 16
-
-  # ----------------------------------------------------------- TAB: WoW Overview
-  - name: logo_wow
-    type: text
-    tab_name: WoW
-    body_text: '<div style="display:flex;align-items:center;justify-content:center;height:100%;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height: 50px;" /></div>'
-    row: 0
-    col: 0
-    width: 3
-    height: 3
-  - name: wow_title
-    type: text
-    tab_name: WoW
-    body_text: '<div style="display:flex;justify-content:center;align-items:center;height:56px;border-radius:16px;background:#1a73e8;box-shadow:0 2px 8px rgba(26,115,232,.25);"><span style="font-family:''Google Sans'',Roboto,Arial,sans-serif;font-size:20px;font-weight:600;color:white;letter-spacing:0.3px;">WoW Dashboard</span></div>'
-    row: 0
-    col: 3
-    width: 21
-    height: 3
-  - name: Segment 1 (WoW)
-    type: filter
-    tab_name: WoW
-    row: 3
-    col: 0
-    width: 6
-    height: 1
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Segment 2 (WoW)
-    type: filter
-    tab_name: WoW
-    row: 3
-    col: 6
-    width: 6
-    height: 1
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: Segment 3 (WoW)
-    type: filter
-    tab_name: WoW
-    row: 3
+    tab_name: Performance_Overview
+    row: 24
     col: 12
-    width: 6
-    height: 1
-    ui_config:
-      type: dropdown_menu
-      display: inline
+    width: 12
+    height: 2
 
-  - name: Campaign
-    type: filter
-    tab_name: WoW
-    row: 3
-    col: 18
-    width: 6
-    height: 1
-    ui_config:
-      type: dropdown_menu
-      display: inline
-
-  - name: wow_overview
-    title: "WoW Overview"
-    tab_name: WoW
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_grid
-    fields: [sekisuihouse_pacing_looker_dtable.publisher, sekisuihouse_pacing_looker_dtable.week_start_date,
-      sekisuihouse_pacing_looker_dtable.week_end_date, sekisuihouse_pacing_looker_dtable.total_cost,
-      sekisuihouse_pacing_looker_dtable.total_clicks, sekisuihouse_pacing_looker_dtable.total_impressions,
-      sekisuihouse_pacing_looker_dtable.cpc, sekisuihouse_pacing_looker_dtable.ctr,
-      sekisuihouse_pacing_looker_dtable.total_conversions_measure, sekisuihouse_pacing_looker_dtable.conversion_rate,
-      sekisuihouse_pacing_looker_dtable.roas]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.week_start_date desc]
-    limit: 500
-    show_view_names: false
-    show_row_numbers: false
-    show_totals: true
-    show_row_totals: false
-    table_theme: white
-    header_font_size: 12
-    rows_font_size: 12
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1 (WoW): sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2 (WoW): sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3 (WoW): sekisuihouse_pacing_looker_dtable.segment_3
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-    row: 4
+  - name: ov_trend_note
+    type: text
+    tab_name: Performance_Overview
+    body_text: '<div style="display:flex;align-items:center;gap:7px;height:100%;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><span style="font-size:15px;line-height:1;color:#1E1E1E;">&#9432;</span><span style="font-size:12.5px;font-weight:600;color:#1E1E1E;">Previous period aligned by position. Select a bar for drill actions.</span></div>'
+    row: 21
     col: 0
     width: 24
-    height: 8
+    height: 1
 
-  - name: wow_deltas
-    title: "WoW Overview — % change vs previous week"
-    tab_name: WoW
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_grid
-    fields: [sekisuihouse_pacing_looker_dtable.iso_week_label, sekisuihouse_pacing_looker_dtable.week_start_date,
-      sekisuihouse_pacing_looker_dtable.week_end_date, sekisuihouse_pacing_looker_dtable.total_cost,
-      sekisuihouse_pacing_looker_dtable.total_clicks, sekisuihouse_pacing_looker_dtable.total_impressions,
-      sekisuihouse_pacing_looker_dtable.cpc, sekisuihouse_pacing_looker_dtable.ctr,
-      sekisuihouse_pacing_looker_dtable.total_conversions_measure]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    dynamic_fields:
-    - table_calculation: pct_spend
-      label: "% Δ Spend"
-      expression: "(${sekisuihouse_pacing_looker_dtable.total_cost} - offset(${sekisuihouse_pacing_looker_dtable.total_cost},\
-        \ 1)) / offset(${sekisuihouse_pacing_looker_dtable.total_cost}, 1)"
-      value_format_name: percent_2
-      _kind_hint: measure
-      _type_hint: number
-    - table_calculation: pct_clicks
-      label: "% Δ Clicks"
-      expression: "(${sekisuihouse_pacing_looker_dtable.total_clicks} - offset(${sekisuihouse_pacing_looker_dtable.total_clicks},\
-        \ 1)) / offset(${sekisuihouse_pacing_looker_dtable.total_clicks}, 1)"
-      value_format_name: percent_2
-      _kind_hint: measure
-      _type_hint: number
-    - table_calculation: pct_impressions
-      label: "% Δ Impressions"
-      expression: "(${sekisuihouse_pacing_looker_dtable.total_impressions} - offset(${sekisuihouse_pacing_looker_dtable.total_impressions},\
-        \ 1)) / offset(${sekisuihouse_pacing_looker_dtable.total_impressions}, 1)"
-      value_format_name: percent_2
-      _kind_hint: measure
-      _type_hint: number
-    - table_calculation: pct_cpc
-      label: "% Δ CPC"
-      expression: "(${sekisuihouse_pacing_looker_dtable.cpc} - offset(${sekisuihouse_pacing_looker_dtable.cpc},\
-        \ 1)) / offset(${sekisuihouse_pacing_looker_dtable.cpc}, 1)"
-      value_format_name: percent_2
-      _kind_hint: measure
-      _type_hint: number
-    - table_calculation: pct_ctr
-      label: "% Δ CTR"
-      expression: "(${sekisuihouse_pacing_looker_dtable.ctr} - offset(${sekisuihouse_pacing_looker_dtable.ctr},\
-        \ 1)) / offset(${sekisuihouse_pacing_looker_dtable.ctr}, 1)"
-      value_format_name: percent_2
-      _kind_hint: measure
-      _type_hint: number
-    - table_calculation: pct_conversions
-      label: "% Δ Conversions"
-      expression: "(${sekisuihouse_pacing_looker_dtable.total_conversions_measure} - offset(${sekisuihouse_pacing_looker_dtable.total_conversions_measure},\
-        \ 1)) / offset(${sekisuihouse_pacing_looker_dtable.total_conversions_measure}, 1)"
-      value_format_name: percent_2
-      _kind_hint: measure
-      _type_hint: number
-    sorts: [sekisuihouse_pacing_looker_dtable.week_start_date desc]
-    limit: 100
-    show_view_names: false
-    show_row_numbers: false
-    show_totals: false
-    show_row_totals: false
-    table_theme: white
-    header_font_size: 12
-    rows_font_size: 12
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1 (WoW): sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2 (WoW): sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3 (WoW): sekisuihouse_pacing_looker_dtable.segment_3
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-    row: 12
-    col: 0
-    width: 24
-    height: 10
-
-  - name: wow_by_segment
-    title: "WoW Overview by Segment"
-    tab_name: WoW
-    type: looker_grid
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    fields: [sekisuihouse_pacing_looker_dtable.breakdown_1, sekisuihouse_pacing_looker_dtable.iso_week_label,
-      sekisuihouse_pacing_looker_dtable.week_start_date, sekisuihouse_pacing_looker_dtable.week_end_date,
-      sekisuihouse_pacing_looker_dtable.total_cost, sekisuihouse_pacing_looker_dtable.total_clicks,
-      sekisuihouse_pacing_looker_dtable.total_impressions, sekisuihouse_pacing_looker_dtable.cpc,
-      sekisuihouse_pacing_looker_dtable.ctr, sekisuihouse_pacing_looker_dtable.total_conversions_measure,
-      sekisuihouse_pacing_looker_dtable.conversion_rate, sekisuihouse_pacing_looker_dtable.cpa,
-      sekisuihouse_pacing_looker_dtable.roas]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.breakdown_1, sekisuihouse_pacing_looker_dtable.week_start_date desc]
-    limit: 500
-    show_view_names: false
-    show_row_numbers: false
-    show_totals: true
-    show_row_totals: false
-    table_theme: white
-    header_font_size: 12
-    rows_font_size: 12
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1 (WoW): sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2 (WoW): sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3 (WoW): sekisuihouse_pacing_looker_dtable.segment_3
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Breakdown 1: sekisuihouse_pacing_looker_dtable.breakdown_1_selector
+  - name: ov_sect_portfolio
+    type: text
+    tab_name: Performance_Overview
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:10px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:15px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Portfolio performance</div></div></div>'
     row: 22
     col: 0
     width: 24
-    height: 12
+    height: 2
 
-  # ------------------------------------------------------------------- TAB: Docs
-  - name: logo_docs
-    type: text
-    tab_name: Docs
-    body_text: '<div style="display:flex;align-items:center;justify-content:center;height:100%;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height: 50px;" /></div>'
-    row: 0
-    col: 0
-    width: 3
-    height: 3
-  - name: docs_title
-    type: text
-    tab_name: Docs
-    body_text: '<div style="display:flex;justify-content:center;align-items:center;height:56px;border-radius:16px;background:#1a73e8;box-shadow:0 2px 8px rgba(26,115,232,.25);"><span style="font-family:''Google Sans'',Roboto,Arial,sans-serif;font-size:20px;font-weight:600;color:white;letter-spacing:0.3px;">Campaign & Budget Dashboard</span></div>'
-    row: 0
-    col: 3
-    width: 21
-    height: 3
-  - name: docs_campaign_dimensions
-    title: "Campaign Dimensions Doc"
-    tab_name: Docs
+  - name: ov_portfolio_chart
+    title: "Period comparison"
+    tab_name: Performance_Overview
     model: sekisuihouse_pacing
     explore: sekisuihouse_pacing_looker_dtable
-    type: looker_grid
-    fields: [sekisuihouse_pacing_looker_dtable.account, sekisuihouse_pacing_looker_dtable.campaign,
-      sekisuihouse_pacing_looker_dtable.segment_1, sekisuihouse_pacing_looker_dtable.segment_2,
-      sekisuihouse_pacing_looker_dtable.segment_3, sekisuihouse_pacing_looker_dtable.budget_line_item,
-      sekisuihouse_pacing_looker_dtable.total_budget]
+    type: looker_column
+    series_colors:
+      sekisuihouse_pacing_looker_dtable.popup_portfolio_metric: "#F39A72"
+      sekisuihouse_pacing_looker_dtable.flex_metric_prior: "#B9B0A9"
+    note_text: "When Compare By matches a filter that is already narrowed — Account, say, with a single account selected — this tile has one row to draw."
+    note_display: hover
+    note_state: collapsed
+    fields: [sekisuihouse_pacing_looker_dtable.dim_adgroup, sekisuihouse_pacing_looker_dtable.popup_portfolio_metric,
+      sekisuihouse_pacing_looker_dtable.flex_metric_prior]
     filters:
       sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.account, sekisuihouse_pacing_looker_dtable.campaign]
-    limit: 500
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.popup_portfolio_metric desc]
+    limit: 12
+    x_axis_gridlines: false
+    y_axis_gridlines: true
     show_view_names: false
-    show_row_numbers: false
-    show_totals: false
-    show_row_totals: false
-    table_theme: white
-    header_font_size: 12
-    rows_font_size: 12
+    stacking: ''
+    show_value_labels: false
+    legend_position: center
     listen:
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
       Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
       Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Budget Line Item: sekisuihouse_pacing_looker_dtable.budget_line_item
-    row: 3
-    col: 0
-    width: 24
-    height: 8
-
-  - name: docs_budget_line_item
-    title: "Budget Line Item Doc"
-    tab_name: Docs
-    model: sekisuihouse_pacing
-    explore: sekisuihouse_pacing_looker_dtable
-    type: looker_grid
-    fields: [sekisuihouse_pacing_looker_dtable.date_year, sekisuihouse_pacing_looker_dtable.total_budget,
-      sekisuihouse_pacing_looker_dtable.total_cost, sekisuihouse_pacing_looker_dtable.budget_utilization]
-    filters:
-      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.date_year desc]
-    limit: 100
-    show_view_names: false
-    show_row_numbers: false
-    show_totals: true
-    show_row_totals: false
-    table_theme: white
-    header_font_size: 12
-    rows_font_size: 12
-    listen:
-      Account: sekisuihouse_pacing_looker_dtable.account
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Campaign: sekisuihouse_pacing_looker_dtable.campaign
-      Budget Line Item: sekisuihouse_pacing_looker_dtable.budget_line_item
-    row: 11
+      Portfolio Compare By: sekisuihouse_pacing_looker_dtable.dim_adgroup_selector
+      Portfolio Measure: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 26
     col: 0
     width: 24
     height: 7
 
-  - name: dumptable2_wow_performance
-    title: "WoW Performance"
-    tab_name: Dump
-    type: looker_grid
+  - name: ov_portfolio_table
+    title: ''
+    tab_name: Performance_Overview
     model: sekisuihouse_pacing
     explore: sekisuihouse_pacing_looker_dtable
-    fields: [sekisuihouse_pacing_looker_dtable.publisher, sekisuihouse_pacing_looker_dtable.week_start_date,
-      sekisuihouse_pacing_looker_dtable.week_end_date, sekisuihouse_pacing_looker_dtable.total_cost,
-      sekisuihouse_pacing_looker_dtable.total_clicks, sekisuihouse_pacing_looker_dtable.total_impressions,
-      sekisuihouse_pacing_looker_dtable.cpc, sekisuihouse_pacing_looker_dtable.ctr,
-      sekisuihouse_pacing_looker_dtable.total_conversions_measure, sekisuihouse_pacing_looker_dtable.conversion_rate,
-      sekisuihouse_pacing_looker_dtable.cpa, sekisuihouse_pacing_looker_dtable.roas]
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    fields: [sekisuihouse_pacing_looker_dtable.dim_adgroup, sekisuihouse_pacing_looker_dtable.popup_portfolio_metric, sekisuihouse_pacing_looker_dtable.flex_metric_prior, sekisuihouse_pacing_looker_dtable.flex_metric_delta_pct, sekisuihouse_pacing_looker_dtable.flex_metric_change, sekisuihouse_pacing_looker_dtable.win_clicks, sekisuihouse_pacing_looker_dtable.win_spend, sekisuihouse_pacing_looker_dtable.win_sel_conversions, sekisuihouse_pacing_looker_dtable.win_sel_cpa, sekisuihouse_pacing_looker_dtable.win_sel_roas, sekisuihouse_pacing_looker_dtable.win_impressionshare]
     filters:
       sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
-    sorts: [sekisuihouse_pacing_looker_dtable.week_start_date desc]
-    limit: 500
-    show_view_names: false
-    show_row_numbers: false
-    show_totals: true
-    show_row_totals: false
-    table_theme: white
-    header_font_size: 12
-    rows_font_size: 12
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.popup_portfolio_metric desc]
+    limit: 25
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.popup_portfolio_metric:
+        is_active: true
     listen:
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
       Account: sekisuihouse_pacing_looker_dtable.account
-      Date Range: sekisuihouse_pacing_looker_dtable.date_date
-      Account ID: sekisuihouse_pacing_looker_dtable.account_id
-      Segment 1: sekisuihouse_pacing_looker_dtable.segment_1
-      Segment 2: sekisuihouse_pacing_looker_dtable.segment_2
-      Segment 3: sekisuihouse_pacing_looker_dtable.segment_3
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
       Campaign: sekisuihouse_pacing_looker_dtable.campaign
-    row: 36
+      Portfolio Compare By: sekisuihouse_pacing_looker_dtable.dim_adgroup_selector
+      Portfolio Measure: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+    row: 33
     col: 0
     width: 24
-    height: 10
+    height: 8
+
+  # ------------------------------------------------- coverage and competition
+  - name: Coverage Compare By
+    type: filter
+    tab_name: Performance_Overview
+    row: 43
+    col: 0
+    width: 12
+    height: 1
+  - name: Coverage Metric
+    type: filter
+    tab_name: Performance_Overview
+    row: 43
+    col: 12
+    width: 12
+    height: 1
+
+  - name: ov_sect_coverage
+    type: text
+    tab_name: Performance_Overview
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:10px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:15px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Search coverage and competition</div><div style="font-size:13px;color:#D7D2CE;text-align:center;margin-top:3px;">How much eligible demand are we capturing, and how are competitors positioned?</div></div></div>'
+    row: 41
+    col: 0
+    width: 24
+    height: 2
+
+  - name: ov_coverage_trend
+    title: "Coverage By Week, Last 16 Weeks"
+    tab_name: Performance_Overview
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_line
+    colors: ["#7B5BE3", "#D66BC9", "#63D2D6", "#7CD992", "#8C8681"]
+    fields: [sekisuihouse_pacing_looker_dtable.week_start_date, sekisuihouse_pacing_looker_dtable.dim_coverage, sekisuihouse_pacing_looker_dtable.coverage_metric_plain]
+    pivots: [sekisuihouse_pacing_looker_dtable.dim_coverage]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_last_16_weeks: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.week_start_date, sekisuihouse_pacing_looker_dtable.coverage_metric_plain desc]
+    limit: 500
+    column_limit: 5
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    show_value_labels: false
+    point_style: circle
+    interpolation: linear
+    legend_position: center
+    listen:
+      Coverage Compare By: sekisuihouse_pacing_looker_dtable.dim_coverage_selector
+      Coverage Metric: sekisuihouse_pacing_looker_dtable.coverage_metric_selector
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+    row: 44
+    col: 0
+    width: 11
+    height: 8
+
+  - name: ov_coverage_table
+    title: "Coverage Breakdown"
+    tab_name: Performance_Overview
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    fields: [sekisuihouse_pacing_looker_dtable.dim_coverage, sekisuihouse_pacing_looker_dtable.popup_coverage_metric, sekisuihouse_pacing_looker_dtable.coverage_metric_prior, sekisuihouse_pacing_looker_dtable.coverage_metric_delta_pct, sekisuihouse_pacing_looker_dtable.coverage_metric_change, sekisuihouse_pacing_looker_dtable.win_spend, sekisuihouse_pacing_looker_dtable.win_sel_conversions, sekisuihouse_pacing_looker_dtable.win_impressionshare]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.win_spend desc]
+    limit: 25
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.popup_coverage_metric:
+        is_active: true
+    listen:
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Coverage Compare By: sekisuihouse_pacing_looker_dtable.dim_coverage_selector
+      Coverage Metric: sekisuihouse_pacing_looker_dtable.coverage_metric_selector
+    row: 44
+    col: 11
+    width: 13
+    height: 8
+
+  # ===========================================================================
+  # TAB 2 — Performance Pacing
+  # ===========================================================================
+
+  - name: pc_logo
+    type: text
+    tab_name: Performance_Pacing
+    body_text: '<div style="display:flex;align-items:center;justify-content:flex-end;height:100%;padding:0 12px 0 4px;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height:30px;display:block;" /></div>'
+    row: 0
+    col: 0
+    width: 3
+    height: 2
+
+  - name: pc_header
+    type: text
+    tab_name: Performance_Pacing
+    body_text: '<div style="display:flex;align-items:center;gap:18px;height:100%;padding:0 20px;"><span style="margin-left:auto;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;font-size:12px;color:#534F4B;border:1px solid #D7D2CE;border-radius:999px;padding:2px 10px;">Window set on this page</span></div>'
+    row: 2
+    col: 0
+    width: 24
+    height: 1
+
+  - name: pc_vhead
+    type: text
+    tab_name: Performance_Pacing
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:12px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:19px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Performance Pacing</div><div style="font-size:13px;color:#D7D2CE;text-align:center;margin-top:3px;">Is Paid Search performance increasing, decreasing or holding across meaningful comparison windows? Every tile on this page except the longer-run trend uses the <b>Comparison window</b> below, anchored on the latest date in the data — the dashboard date range does not apply here.</div></div></div>'
+    row: 0
+    col: 3
+    width: 21
+    height: 2
+
+
+  - name: pc_kpi_spend
+    title: ''
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_win_spend, sekisuihouse_pacing_looker_dtable.win_spend_prior, sekisuihouse_pacing_looker_dtable.win_spend_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Comparison Window: sekisuihouse_pacing_looker_dtable.comparison_window
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+    row: 6
+    col: 0
+    width: 4
+    height: 4
+
+  - name: pc_kpi_clicks
+    title: ''
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_win_clicks, sekisuihouse_pacing_looker_dtable.win_clicks_prior, sekisuihouse_pacing_looker_dtable.win_clicks_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Comparison Window: sekisuihouse_pacing_looker_dtable.comparison_window
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+    row: 6
+    col: 4
+    width: 4
+    height: 4
+
+  - name: pc_kpi_conversions
+    title: ''
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_win_sel_conversions, sekisuihouse_pacing_looker_dtable.win_sel_conversions_prior, sekisuihouse_pacing_looker_dtable.win_sel_conversions_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+      Comparison Window: sekisuihouse_pacing_looker_dtable.comparison_window
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+    row: 6
+    col: 8
+    width: 4
+    height: 4
+
+  - name: pc_kpi_cpa
+    title: ''
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_win_sel_cpa, sekisuihouse_pacing_looker_dtable.win_sel_cpa, sekisuihouse_pacing_looker_dtable.win_sel_cpa_prior, sekisuihouse_pacing_looker_dtable.win_sel_cpa_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+      Comparison Window: sekisuihouse_pacing_looker_dtable.comparison_window
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+    row: 6
+    col: 12
+    width: 4
+    height: 4
+
+  - name: pc_kpi_roas
+    title: ''
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_win_sel_roas, sekisuihouse_pacing_looker_dtable.win_sel_roas_prior, sekisuihouse_pacing_looker_dtable.win_sel_roas_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+      Comparison Window: sekisuihouse_pacing_looker_dtable.comparison_window
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+    row: 6
+    col: 16
+    width: 4
+    height: 4
+
+  - name: pc_kpi_is
+    title: ''
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: single_value
+    fields: [sekisuihouse_pacing_looker_dtable.popup_win_is, sekisuihouse_pacing_looker_dtable.win_impressionshare_prior, sekisuihouse_pacing_looker_dtable.win_impressionshare_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    limit: 1
+    show_single_value_title: false
+    show_comparison: false
+    listen:
+      Comparison Window: sekisuihouse_pacing_looker_dtable.comparison_window
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+    row: 6
+    col: 20
+    width: 4
+    height: 4
+
+  - name: Cumulative Metric
+    type: filter
+    tab_name: Performance_Pacing
+    row: 10
+    col: 0
+    width: 6
+    height: 1
+
+  - name: Efficiency Metric
+    type: filter
+    tab_name: Performance_Pacing
+    row: 10
+    col: 6
+    width: 6
+    height: 1
+
+  # The prototype draws a running total across the window and lays the two
+  # windows on top of each other by day position. Same thing here: day of
+  # window on x, window pivoted, and a running_total table calculation for the
+  # cumulative line. `cumulative_metric` is correct here even though the tile
+  # compares windows — the pivot, not a measure filter, splits the series, and
+  # `in_cmp_scope` already limits the rows to the two windows.
+  - name: pc_cumulative
+    title: "Cumulative, Current Vs Comparison Window"
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_line
+    series_colors:
+      Current - cumulative: "#63D2D6"
+      Comparison - cumulative: "#7CD992"
+      Current - 1 - cumulative: "#F39A72"
+      Comparison - 2 - cumulative: "#B9B0A9"
+    fields: [sekisuihouse_pacing_looker_dtable.cmp_day_index, sekisuihouse_pacing_looker_dtable.cmp_window_label,
+      sekisuihouse_pacing_looker_dtable.cumulative_metric]
+    pivots: [sekisuihouse_pacing_looker_dtable.cmp_window_label]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.cmp_day_index]
+    limit: 500
+    column_limit: 2
+    dynamic_fields:
+    - table_calculation: cumulative
+      label: "Cumulative"
+      expression: "running_total(${sekisuihouse_pacing_looker_dtable.cumulative_metric})"
+      value_format_name: decimal_0
+      _kind_hint: measure
+      _type_hint: number
+    hidden_fields: [sekisuihouse_pacing_looker_dtable.cumulative_metric]
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    show_value_labels: false
+    point_style: none
+    interpolation: linear
+    legend_position: center
+    listen:
+      Comparison Window: sekisuihouse_pacing_looker_dtable.comparison_window
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Cumulative Metric: sekisuihouse_pacing_looker_dtable.cumulative_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 11
+    col: 0
+    width: 12
+    height: 8
+
+  - name: pc_efficiency
+    title: "Efficiency By Day Of Window"
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_line
+    series_colors:
+      Current - sekisuihouse_pacing_looker_dtable.plain_paired_metric: "#63D2D6"
+      Comparison - sekisuihouse_pacing_looker_dtable.plain_paired_metric: "#7CD992"
+      Comparison - 2 - sekisuihouse_pacing_looker_dtable.plain_paired_metric: "#B9B0A9"
+      Current - 1 - sekisuihouse_pacing_looker_dtable.plain_paired_metric: "#F39A72"
+    fields: [sekisuihouse_pacing_looker_dtable.cmp_day_index, sekisuihouse_pacing_looker_dtable.cmp_window_label,
+      sekisuihouse_pacing_looker_dtable.plain_paired_metric]
+    pivots: [sekisuihouse_pacing_looker_dtable.cmp_window_label]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.cmp_day_index]
+    limit: 500
+    column_limit: 2
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    show_value_labels: false
+    point_style: none
+    interpolation: linear
+    legend_position: center
+    listen:
+      Comparison Window: sekisuihouse_pacing_looker_dtable.comparison_window
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Efficiency Metric: sekisuihouse_pacing_looker_dtable.plain_paired_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 11
+    col: 12
+    width: 12
+    height: 8
+
+  - name: pc_sect_change
+    type: text
+    tab_name: Performance_Pacing
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:10px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:15px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Performance change</div></div></div>'
+    row: 19
+    col: 0
+    width: 24
+    height: 2
+
+  - name: Change Breakdown
+    type: filter
+    tab_name: Performance_Pacing
+    row: 21
+    col: 0
+    width: 6
+    height: 1
+
+  - name: Change Measure
+    type: filter
+    tab_name: Performance_Pacing
+    row: 21
+    col: 6
+    width: 6
+    height: 1
+
+  - name: pc_change_table
+    title: "Performance Change By Breakdown"
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    fields: [sekisuihouse_pacing_looker_dtable.dim_adgroup, sekisuihouse_pacing_looker_dtable.popup_pacing_metric,
+      sekisuihouse_pacing_looker_dtable.flex_metric_prior, sekisuihouse_pacing_looker_dtable.flex_metric_delta_abs,
+      sekisuihouse_pacing_looker_dtable.flex_metric_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [magnitude_of_change desc]
+    limit: 25
+    dynamic_fields:
+    - table_calculation: magnitude_of_change
+      label: "Magnitude of change"
+      expression: "abs(${sekisuihouse_pacing_looker_dtable.flex_metric_delta_abs})"
+      _kind_hint: measure
+      _type_hint: number
+    hidden_fields: [magnitude_of_change]
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.popup_pacing_metric:
+        is_active: true
+    listen:
+      Comparison Window: sekisuihouse_pacing_looker_dtable.comparison_window
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Change Breakdown: sekisuihouse_pacing_looker_dtable.dim_adgroup_selector
+      Change Measure: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 22
+    col: 0
+    width: 24
+    height: 9
+
+  - name: pc_sect_longrun
+    type: text
+    tab_name: Performance_Pacing
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:10px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:15px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Longer-run trend</div></div></div>'
+    row: 31
+    col: 0
+    width: 24
+    height: 2
+
+  - name: Longer Run Grain
+    type: filter
+    tab_name: Performance_Pacing
+    row: 33
+    col: 0
+    width: 6
+    height: 1
+
+  - name: Longer Run Metric
+    type: filter
+    tab_name: Performance_Pacing
+    row: 33
+    col: 6
+    width: 6
+    height: 1
+
+  - name: Longer Run Paired With
+    type: filter
+    tab_name: Performance_Pacing
+    row: 33
+    col: 12
+    width: 6
+    height: 1
+
+  - name: pc_longrun
+    title: "Longer-Run Trend"
+    tab_name: Performance_Pacing
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_column
+    series_colors:
+      sekisuihouse_pacing_looker_dtable.popup_longrun_metric: "#F39A72"
+      sekisuihouse_pacing_looker_dtable.longrun_paired_metric: "#9D8D82"
+    note_text: "Common pairings — Impressions vs Clicks: is traffic keeping pace with visibility? Clicks vs CPC: are we paying more for the same traffic? Spend vs Conversions: is added spend producing added results? Conversions vs CPA: are results growing efficiently? Clicks vs Conversion Rate: is a change coming from traffic or from the site? Revenue vs ROAS: is value growing efficiently? CPA vs ROAS: are lead cost and return moving together? CPC vs Search Impr. Share: are we paying more to hold our position?"
+    note_display: hover
+    note_state: collapsed
+    fields: [sekisuihouse_pacing_looker_dtable.longrun_bucket_v3, sekisuihouse_pacing_looker_dtable.popup_longrun_metric,
+      sekisuihouse_pacing_looker_dtable.longrun_paired_metric]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_longrun_window_v3: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.longrun_bucket_v3]
+    limit: 30
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    stacking: ''
+    show_value_labels: false
+    legend_position: center
+    point_style: none
+    interpolation: linear
+    show_null_points: false
+    series_types:
+      sekisuihouse_pacing_looker_dtable.longrun_paired_metric: line
+    y_axes: [{label: '', orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.popup_longrun_metric,
+            id: sekisuihouse_pacing_looker_dtable.popup_longrun_metric, name: Bars}], showLabels: true,
+        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
+        type: linear}, {label: '', orientation: right, series: [{axisId: sekisuihouse_pacing_looker_dtable.longrun_paired_metric,
+            id: sekisuihouse_pacing_looker_dtable.longrun_paired_metric, name: Line}], showLabels: true,
+        showValues: true, unpinAxis: false, tickDensity: default, tickDensityCustom: 5,
+        type: linear}]
+    listen:
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Longer Run Grain: sekisuihouse_pacing_looker_dtable.longrun_grain_v3
+      Longer Run Metric: sekisuihouse_pacing_looker_dtable.plain_metric_selector
+      Longer Run Paired With: sekisuihouse_pacing_looker_dtable.longrun_paired_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 34
+    col: 0
+    width: 24
+    height: 8
+
+  # ===========================================================================
+  # TAB 3 — Campaign Deep Dive
+  # ===========================================================================
+
+  - name: dd_logo
+    type: text
+    tab_name: Campaign_Deep_Dive
+    body_text: '<div style="display:flex;align-items:center;justify-content:flex-end;height:100%;padding:0 12px 0 4px;"><img src="https://usercentrics.com/wp-content/uploads/2020/04/Dept.svg?v=efb74c10d9daf4c6" style="height:30px;display:block;" /></div>'
+    row: 0
+    col: 0
+    width: 3
+    height: 2
+
+  - name: dd_header
+    type: text
+    tab_name: Campaign_Deep_Dive
+    body_text: '<div style="display:flex;align-items:center;gap:18px;height:100%;padding:0 20px;"><span style="margin-left:auto;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;font-size:12px;color:#534F4B;border:1px solid #D7D2CE;border-radius:999px;padding:2px 10px;">Set the Campaign filter to diagnose one campaign</span></div>'
+    row: 2
+    col: 0
+    width: 24
+    height: 1
+
+  - name: dd_vhead
+    type: text
+    tab_name: Campaign_Deep_Dive
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:12px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:19px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Campaign Deep Dive</div><div style="font-size:13px;color:#D7D2CE;text-align:center;margin-top:3px;">What is driving the campaign result? Structure and queries first, then coverage, then where and how it converts. Every table compares the selected date range against the window chosen in <b>Compare</b>.</div></div></div>'
+    row: 0
+    col: 3
+    width: 21
+    height: 2
+
+  - name: dd_context
+    title: "Campaigns In Scope"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    fields: [sekisuihouse_pacing_looker_dtable.campaign, sekisuihouse_pacing_looker_dtable.channel, sekisuihouse_pacing_looker_dtable.publisher, sekisuihouse_pacing_looker_dtable.win_clicks, sekisuihouse_pacing_looker_dtable.win_spend, sekisuihouse_pacing_looker_dtable.win_sel_conversions, sekisuihouse_pacing_looker_dtable.win_sel_cpa, sekisuihouse_pacing_looker_dtable.win_sel_roas, sekisuihouse_pacing_looker_dtable.win_impressionshare, sekisuihouse_pacing_looker_dtable.win_spend_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.win_spend desc]
+    limit: 40
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.win_spend:
+        is_active: true
+    listen:
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+    row: 3
+    col: 0
+    width: 24
+    height: 7
+
+  - name: Deep Trend Metric
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 10
+    col: 0
+    width: 8
+    height: 1
+
+  - name: Deep Trend Paired With
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 10
+    col: 8
+    width: 8
+    height: 1
+
+  - name: Deep Trend Grain
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 10
+    col: 16
+    width: 8
+    height: 1
+
+  - name: dd_trend
+    title: "Campaign Performance Trend — When Did The Result Change?"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_column
+    series_colors:
+      sekisuihouse_pacing_looker_dtable.popup_trend_metric: "#F39A72"
+      sekisuihouse_pacing_looker_dtable.trend_metric_prior: "#B9B0A9"
+      sekisuihouse_pacing_looker_dtable.trend_paired_current: "#C9573B"
+      sekisuihouse_pacing_looker_dtable.trend_paired_prior: "#9D8D82"
+    note_text: "Common pairings — Impressions vs Clicks: is traffic keeping pace with visibility? Clicks vs CPC: are we paying more for the same traffic? Spend vs Conversions: is added spend producing added results? Conversions vs CPA: are results growing efficiently? Clicks vs Conversion Rate: is a change coming from traffic or from the site? Revenue vs ROAS: is value growing efficiently? CPA vs ROAS: are lead cost and return moving together? CPC vs Search Impr. Share: are we paying more to hold our position?"
+    note_display: hover
+    note_state: collapsed
+    # Comparing tile, like the Overview trend it mirrors: Date Range goes into
+    # the templated filter, in_cmp_scope prunes the scan, and the four window
+    # measures give current and comparison for both the metric and the paired
+    # metric. Same Trend parameters underneath, so no new measures were needed.
+    fields: [sekisuihouse_pacing_looker_dtable.cmp_aligned_date, sekisuihouse_pacing_looker_dtable.popup_trend_metric,
+      sekisuihouse_pacing_looker_dtable.trend_metric_prior, sekisuihouse_pacing_looker_dtable.trend_paired_current,
+      sekisuihouse_pacing_looker_dtable.trend_paired_prior]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.cmp_aligned_date]
+    limit: 500
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    stacking: ''
+    show_value_labels: false
+    label_density: 25
+    legend_position: center
+    point_style: circle
+    interpolation: linear
+    show_null_points: false
+    series_types:
+      sekisuihouse_pacing_looker_dtable.trend_paired_current: line
+      sekisuihouse_pacing_looker_dtable.trend_paired_prior: line
+    y_axes: [{orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.popup_trend_metric,
+            id: sekisuihouse_pacing_looker_dtable.popup_trend_metric, name: Bars}, {axisId: sekisuihouse_pacing_looker_dtable.trend_metric_prior,
+            id: sekisuihouse_pacing_looker_dtable.trend_metric_prior, name: Bars comparison}],
+        showLabels: true, showValues: true, unpinAxis: false, tickDensity: default,
+        tickDensityCustom: 5, type: linear}, {orientation: right, series: [
+          {axisId: sekisuihouse_pacing_looker_dtable.trend_paired_current, id: sekisuihouse_pacing_looker_dtable.trend_paired_current,
+            name: Line}, {axisId: sekisuihouse_pacing_looker_dtable.trend_paired_prior, id: sekisuihouse_pacing_looker_dtable.trend_paired_prior,
+            name: Line comparison}], showLabels: true, showValues: true, unpinAxis: false,
+        tickDensity: default, tickDensityCustom: 5, type: linear}]
+    listen:
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Deep Trend Metric: sekisuihouse_pacing_looker_dtable.trend_metric_selector
+      Deep Trend Paired With: sekisuihouse_pacing_looker_dtable.trend_paired_selector
+      Deep Trend Grain: sekisuihouse_pacing_looker_dtable.date_granularity
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 11
+    col: 0
+    width: 24
+    height: 8
+
+  # ------------------------------------------------- layer: structure & queries
+  - name: dd_layer_structure
+    type: text
+    tab_name: Campaign_Deep_Dive
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:10px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:15px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Structure and queries</div></div></div>'
+    row: 19
+    col: 0
+    width: 24
+    height: 2
+
+  - name: Ad Group Measure
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 21
+    col: 0
+    width: 24
+    height: 1
+
+  - name: dd_adgroups
+    title: "Ad Group Performance — Which Ad Groups Carry The Result And The Change?"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    fields: [sekisuihouse_pacing_looker_dtable.campaign, sekisuihouse_pacing_looker_dtable.ad_group, sekisuihouse_pacing_looker_dtable.popup_adgroup_metric, sekisuihouse_pacing_looker_dtable.flex_metric_prior, sekisuihouse_pacing_looker_dtable.flex_metric_delta_pct, sekisuihouse_pacing_looker_dtable.win_clicks, sekisuihouse_pacing_looker_dtable.win_spend, sekisuihouse_pacing_looker_dtable.win_sel_conversions, sekisuihouse_pacing_looker_dtable.win_sel_cpa, sekisuihouse_pacing_looker_dtable.win_roas, sekisuihouse_pacing_looker_dtable.win_impressionshare]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.popup_adgroup_metric desc]
+    limit: 25
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.popup_adgroup_metric:
+        is_active: true
+    listen:
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Ad Group Measure: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 22
+    col: 0
+    width: 24
+    height: 8
+
+  - name: Match Type
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 20
+    col: 0
+    width: 24
+    height: 1
+
+  - name: Keyword Contains
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 29
+    col: 0
+    width: 24
+    height: 1
+
+  - name: Keyword View By
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 30
+    col: 0
+    width: 12
+    height: 1
+
+  - name: Keyword Measure
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 30
+    col: 12
+    width: 12
+    height: 1
+
+  - name: dd_keyword_trend
+    title: "Keyword Trend — When Did The Keyword Result Change?"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_column
+    series_colors:
+      sekisuihouse_pacing_looker_dtable.popup_trend_metric: "#F39A72"
+      sekisuihouse_pacing_looker_dtable.trend_metric_prior: "#B9B0A9"
+      sekisuihouse_pacing_looker_dtable.trend_paired_current: "#C9573B"
+      sekisuihouse_pacing_looker_dtable.trend_paired_prior: "#9D8D82"
+    note_text: "Search campaigns only, on keyword rows. Reads the same Deep Trend metric, pairing and grain as the campaign trend above, and narrows to whatever Match Type and Keyword contains are set to."
+    note_display: hover
+    note_state: collapsed
+    # Same shape as dd_trend, pinned to Keyword rows instead of AdGroup so the
+    # keyword filters bite. It reuses the Deep Trend parameters rather than
+    # adding a fourth metric selector to the page.
+    fields: [sekisuihouse_pacing_looker_dtable.cmp_aligned_date, sekisuihouse_pacing_looker_dtable.popup_trend_metric,
+      sekisuihouse_pacing_looker_dtable.trend_metric_prior, sekisuihouse_pacing_looker_dtable.trend_paired_current,
+      sekisuihouse_pacing_looker_dtable.trend_paired_prior]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "Keyword"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.cmp_aligned_date]
+    limit: 500
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    stacking: ''
+    show_value_labels: false
+    label_density: 25
+    legend_position: center
+    point_style: circle
+    interpolation: linear
+    show_null_points: false
+    series_types:
+      sekisuihouse_pacing_looker_dtable.trend_paired_current: line
+      sekisuihouse_pacing_looker_dtable.trend_paired_prior: line
+    y_axes: [{orientation: left, series: [{axisId: sekisuihouse_pacing_looker_dtable.popup_trend_metric,
+            id: sekisuihouse_pacing_looker_dtable.popup_trend_metric, name: Bars}, {axisId: sekisuihouse_pacing_looker_dtable.trend_metric_prior,
+            id: sekisuihouse_pacing_looker_dtable.trend_metric_prior, name: Bars comparison}],
+        showLabels: true, showValues: true, unpinAxis: false, tickDensity: default,
+        tickDensityCustom: 5, type: linear}, {orientation: right, series: [
+          {axisId: sekisuihouse_pacing_looker_dtable.trend_paired_current, id: sekisuihouse_pacing_looker_dtable.trend_paired_current,
+            name: Line}, {axisId: sekisuihouse_pacing_looker_dtable.trend_paired_prior, id: sekisuihouse_pacing_looker_dtable.trend_paired_prior,
+            name: Line comparison}], showLabels: true, showValues: true, unpinAxis: false,
+        tickDensity: default, tickDensityCustom: 5, type: linear}]
+    listen:
+      Keyword Contains: sekisuihouse_pacing_looker_dtable.keyword
+      Match Type: sekisuihouse_pacing_looker_dtable.match_type_label
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Deep Trend Metric: sekisuihouse_pacing_looker_dtable.trend_metric_selector
+      Deep Trend Paired With: sekisuihouse_pacing_looker_dtable.trend_paired_selector
+      Deep Trend Grain: sekisuihouse_pacing_looker_dtable.date_granularity
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 31
+    col: 0
+    width: 24
+    height: 8
+
+  - name: dd_keywords
+    title: "Keyword Performance — Which Keywords And Match Types Drive The Result?"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    note_text: "This view applies to Search campaigns only. Performance Max has no keywords, search terms or match types."
+    note_display: hover
+    note_state: collapsed
+    fields: [sekisuihouse_pacing_looker_dtable.dim_keyword, sekisuihouse_pacing_looker_dtable.popup_keyword_metric, sekisuihouse_pacing_looker_dtable.flex_basic_metric_prior, sekisuihouse_pacing_looker_dtable.flex_basic_metric_delta_pct, sekisuihouse_pacing_looker_dtable.win_clicks, sekisuihouse_pacing_looker_dtable.win_spend, sekisuihouse_pacing_looker_dtable.win_sel_conversions, sekisuihouse_pacing_looker_dtable.win_sel_cpa, sekisuihouse_pacing_looker_dtable.win_roas]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "Keyword"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.popup_keyword_metric desc]
+    limit: 25
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.popup_keyword_metric:
+        is_active: true
+    listen:
+      Keyword Contains: sekisuihouse_pacing_looker_dtable.keyword
+      Match Type: sekisuihouse_pacing_looker_dtable.match_type_label
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Keyword View By: sekisuihouse_pacing_looker_dtable.dim_keyword_selector
+      Keyword Measure: sekisuihouse_pacing_looker_dtable.flex_basic_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 39
+    col: 0
+    width: 24
+    height: 8
+
+  - name: Term View By
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 47
+    col: 0
+    width: 12
+    height: 1
+
+  - name: Term Measure
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 47
+    col: 12
+    width: 12
+    height: 1
+
+  - name: dd_terms
+    title: "Search Term Performance — Which Queries Drive The Result?"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    fields: [sekisuihouse_pacing_looker_dtable.dim_term, sekisuihouse_pacing_looker_dtable.popup_term_metric, sekisuihouse_pacing_looker_dtable.flex_basic_metric_prior, sekisuihouse_pacing_looker_dtable.flex_basic_metric_delta_pct, sekisuihouse_pacing_looker_dtable.win_clicks, sekisuihouse_pacing_looker_dtable.win_spend, sekisuihouse_pacing_looker_dtable.win_sel_conversions, sekisuihouse_pacing_looker_dtable.win_sel_cpa, sekisuihouse_pacing_looker_dtable.win_roas]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "Search Term"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.popup_term_metric desc]
+    limit: 25
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.popup_term_metric:
+        is_active: true
+    note_state: collapsed
+    note_display: below
+    note_text: "This view applies to Search campaigns only. Performance Max has no keywords, search terms or match types. Query intent comes from centrally maintained rules: the account's Brand / Non-Brand mapping first, then a shared query-pattern dictionary for Local, Informational and Transactional. Anything unmatched is Other."
+    listen:
+      Match Type: sekisuihouse_pacing_looker_dtable.match_type_label
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Term View By: sekisuihouse_pacing_looker_dtable.dim_term_selector
+      Term Measure: sekisuihouse_pacing_looker_dtable.flex_basic_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 48
+    col: 0
+    width: 24
+    height: 8
+
+  - name: Intent Measure
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 56
+    col: 0
+    width: 12
+    height: 1
+
+  - name: Match Type Measure
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 56
+    col: 12
+    width: 12
+    height: 1
+
+  - name: dd_intent
+    title: "Query Intent Mix"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_bar
+    series_colors:
+      sekisuihouse_pacing_looker_dtable.popup_intent_metric: "#F39A72"
+      sekisuihouse_pacing_looker_dtable.flex_basic_metric_prior: "#B9B0A9"
+    note_text: "This view applies to Search campaigns only. Performance Max has no keywords, search terms or match types."
+    note_display: hover
+    note_state: collapsed
+    fields: [sekisuihouse_pacing_looker_dtable.query_intent, sekisuihouse_pacing_looker_dtable.popup_intent_metric,
+      sekisuihouse_pacing_looker_dtable.flex_basic_metric_prior]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "Search Term"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.popup_intent_metric desc]
+    limit: 10
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    stacking: ''
+    show_value_labels: true
+    legend_position: center
+    listen:
+      Match Type: sekisuihouse_pacing_looker_dtable.match_type_label
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Intent Measure: sekisuihouse_pacing_looker_dtable.flex_basic_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 57
+    col: 0
+    width: 12
+    height: 7
+
+  - name: dd_matchtype
+    title: "Match Type Performance"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_column
+    series_colors:
+      sekisuihouse_pacing_looker_dtable.popup_matchtype_metric: "#F39A72"
+      sekisuihouse_pacing_looker_dtable.flex_basic_metric_prior: "#B9B0A9"
+    fields: [sekisuihouse_pacing_looker_dtable.match_type_label, sekisuihouse_pacing_looker_dtable.popup_matchtype_metric,
+      sekisuihouse_pacing_looker_dtable.flex_basic_metric_prior]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "Keyword"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.popup_matchtype_metric desc]
+    limit: 10
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    stacking: ''
+    show_value_labels: true
+    legend_position: center
+    note_state: collapsed
+    note_display: below
+    note_text: "Shopping and Performance Max campaigns have no match type; their keyword rows fall into 'Not applicable'."
+    listen:
+      Match Type: sekisuihouse_pacing_looker_dtable.match_type_label
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Match Type Measure: sekisuihouse_pacing_looker_dtable.flex_basic_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 57
+    col: 12
+    width: 12
+    height: 7
+
+  # ----------------------------------------------------- layer: coverage
+  - name: dd_layer_coverage
+    type: text
+    tab_name: Campaign_Deep_Dive
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:10px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:15px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Coverage</div></div></div>'
+    row: 64
+    col: 0
+    width: 24
+    height: 2
+
+  - name: Deep Coverage Highlight
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 66
+    col: 0
+    width: 24
+    height: 1
+
+  - name: dd_coverage_trend
+    title: "Search Coverage, Rank Loss And Budget Loss — Last 16 Weeks"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_line
+    series_colors:
+      sekisuihouse_pacing_looker_dtable.coverage_impression_share: "#7B5BE3"
+      sekisuihouse_pacing_looker_dtable.coverage_lost_is_rank: "#D66BC9"
+      sekisuihouse_pacing_looker_dtable.coverage_lost_is_budget: "#63D2D6"
+      sekisuihouse_pacing_looker_dtable.click_share: "#7CD992"
+    fields: [sekisuihouse_pacing_looker_dtable.week_start_date, sekisuihouse_pacing_looker_dtable.coverage_impression_share,
+      sekisuihouse_pacing_looker_dtable.coverage_lost_is_rank,
+      sekisuihouse_pacing_looker_dtable.coverage_lost_is_budget,
+      sekisuihouse_pacing_looker_dtable.click_share]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_last_16_weeks: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.week_start_date]
+    limit: 20
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    show_value_labels: false
+    point_style: circle
+    interpolation: linear
+    legend_position: center
+    listen:
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+    row: 67
+    col: 0
+    width: 12
+    height: 8
+
+  - name: dd_coverage_table
+    title: "Coverage By Ad Group"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    fields: [sekisuihouse_pacing_looker_dtable.campaign, sekisuihouse_pacing_looker_dtable.ad_group, sekisuihouse_pacing_looker_dtable.popup_coverage_metric_deep, sekisuihouse_pacing_looker_dtable.coverage_metric_prior, sekisuihouse_pacing_looker_dtable.coverage_metric_delta_pct, sekisuihouse_pacing_looker_dtable.win_spend, sekisuihouse_pacing_looker_dtable.win_impressionshare]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.win_spend desc]
+    limit: 25
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.popup_coverage_metric:
+        is_active: true
+    listen:
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Deep Coverage Highlight: sekisuihouse_pacing_looker_dtable.coverage_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 67
+    col: 12
+    width: 12
+    height: 8
+
+  # ------------------------------------- layer: where, how and what converts
+  - name: dd_layer_where
+    type: text
+    tab_name: Campaign_Deep_Dive
+    body_text: '<div style="display:flex;align-items:center;height:100%;"><div style="width:100%;box-sizing:border-box;background:#1E1E1E;border-radius:8px;padding:10px 18px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><div style="font-size:15px;font-weight:600;letter-spacing:0.09em;text-transform:uppercase;color:#FFFFFF;text-align:center;">Where, how and what converts</div></div></div>'
+    row: 75
+    col: 0
+    width: 24
+    height: 2
+
+  - name: Device Measure
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 77
+    col: 0
+    width: 8
+    height: 1
+
+  - name: dd_device
+    title: "Device Performance"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    fields: [sekisuihouse_pacing_looker_dtable.device_label, sekisuihouse_pacing_looker_dtable.popup_device_metric, sekisuihouse_pacing_looker_dtable.flex_metric_prior, sekisuihouse_pacing_looker_dtable.flex_metric_delta_pct, sekisuihouse_pacing_looker_dtable.win_clicks, sekisuihouse_pacing_looker_dtable.win_spend, sekisuihouse_pacing_looker_dtable.win_sel_conversions, sekisuihouse_pacing_looker_dtable.win_sel_cpa]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.popup_device_metric desc]
+    limit: 10
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.popup_device_metric:
+        is_active: true
+    listen:
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Device Measure: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 78
+    col: 0
+    width: 24
+    height: 8
+
+  - name: Brand Measure
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 86
+    col: 0
+    width: 12
+    height: 1
+
+  - name: Conversion Type Measure
+    type: filter
+    tab_name: Campaign_Deep_Dive
+    row: 86
+    col: 12
+    width: 12
+    height: 1
+
+  - name: dd_brand
+    title: "Brand And Non-Brand Split"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_column
+    series_colors:
+      sekisuihouse_pacing_looker_dtable.popup_portfolio_metric: "#F39A72"
+      sekisuihouse_pacing_looker_dtable.flex_metric_prior: "#B9B0A9"
+    fields: [sekisuihouse_pacing_looker_dtable.brand_non_brand, sekisuihouse_pacing_looker_dtable.popup_portfolio_metric,
+      sekisuihouse_pacing_looker_dtable.flex_metric_prior]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+    sorts: [sekisuihouse_pacing_looker_dtable.popup_portfolio_metric desc]
+    limit: 10
+    x_axis_gridlines: false
+    y_axis_gridlines: true
+    show_view_names: false
+    stacking: ''
+    show_value_labels: true
+    legend_position: center
+    listen:
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Brand Measure: sekisuihouse_pacing_looker_dtable.flex_metric_selector
+      Selected Conversion: sekisuihouse_pacing_looker_dtable.conversion_type_filter
+    row: 87
+    col: 0
+    width: 12
+    height: 7
+
+  - name: dd_conversion_types
+    title: "What Converts — By Conversion Type"
+    tab_name: Campaign_Deep_Dive
+    model: sekisuihouse_pacing
+    explore: sekisuihouse_pacing_looker_dtable
+    type: looker_grid
+    header_background_color: "#000"
+    header_font_color: "#FFFF"
+    header_text_alignment: center
+    header_font_bold: true
+    header_font_size: '12'
+    rows_font_size: '12'
+    show_row_numbers: false
+    table_theme: white
+    show_view_names: false
+    size_to_fit: true
+    truncate_text: true
+    transpose: false
+    fields: [sekisuihouse_pacing_looker_dtable.conversion_type, sekisuihouse_pacing_looker_dtable.conversion_type_metric,
+      sekisuihouse_pacing_looker_dtable.conversion_type_metric_prior, sekisuihouse_pacing_looker_dtable.conversion_type_metric_delta_pct]
+    filters:
+      sekisuihouse_pacing_looker_dtable.granularity: "AdGroup"
+      sekisuihouse_pacing_looker_dtable.in_cmp_scope: "Yes"
+      sekisuihouse_pacing_looker_dtable.conversion_type: "-Static Metrics"
+    sorts: [sekisuihouse_pacing_looker_dtable.conversion_type_metric desc]
+    limit: 25
+    truncate_column_names: false
+    limit_displayed_rows: false
+    series_cell_visualizations:
+      sekisuihouse_pacing_looker_dtable.conversion_type_metric:
+        is_active: true
+    note_state: expanded
+    note_display: below
+    note_text: "Every conversion type the account reports is listed, not only the one chosen in Selected Conversion. Conversion counts and value are reported per conversion type; impressions, clicks and cost sit on the 'Static Metrics' rows, which this tile excludes. Cost-based measures are therefore blank here by design."
+    listen:
+      Device: sekisuihouse_pacing_looker_dtable.device_label
+      Ad Group: sekisuihouse_pacing_looker_dtable.ad_group
+      Date Range: sekisuihouse_pacing_looker_dtable.scorecard_date_range
+      Compare: sekisuihouse_pacing_looker_dtable.comparison_mode
+      Publisher: sekisuihouse_pacing_looker_dtable.publisher
+      Account: sekisuihouse_pacing_looker_dtable.account
+      Campaign Type: sekisuihouse_pacing_looker_dtable.channel
+      Brand: sekisuihouse_pacing_looker_dtable.brand_non_brand
+      Campaign: sekisuihouse_pacing_looker_dtable.campaign
+      Conversion Type Measure: sekisuihouse_pacing_looker_dtable.conversion_type_metric_selector
+    row: 87
+    col: 12
+    width: 12
+    height: 7
+
+  - name: dd_footnote
+    type: text
+    tab_name: Campaign_Deep_Dive
+    body_text: '<div style="border-top:1px solid #D7D2CE;padding-top:10px;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;font-size:12px;color:#534F4B;"><b>Not modelled from this source.</b> Auction insights (competitor impression share, overlap rate, position above rate, outranking share), landing pages and page speed, audiences, ad creative and ad strength, quality score, and top-of-page / absolute-top rates. None of these have a column in SekisuiHouse_Pacing_Looker_dtable; each needs its own fact table before the matching prototype tile can be built.</div>'
+    row: 94
+    col: 0
+    width: 24
+    height: 3
+
+  - name: ov_coverage_note
+    type: text
+    tab_name: Performance_Overview
+    body_text: '<div style="display:flex;align-items:center;gap:7px;height:100%;font-family:''Inter Tight'',Inter,''Helvetica Neue'',Arial,sans-serif;"><span style="font-size:15px;line-height:1;color:#1E1E1E;">&#9432;</span><span style="font-size:12.5px;font-weight:600;color:#1E1E1E;">Last 16 weeks, all campaigns in scope. Top 5 charted by the selected metric, top 25 listed by spend.</span></div>'
+    row: 52
+    col: 0
+    width: 24
+    height: 1
